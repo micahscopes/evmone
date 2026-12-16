@@ -17,6 +17,7 @@ extern "C" {
 #endif
 
 union ethash_hash256 ethash_keccak256(const uint8_t* data, size_t size) noexcept;
+void frame_keccak_40(uint64_t out[5], const uint8_t* data, size_t size) noexcept;
 
 #ifdef __cplusplus
 }

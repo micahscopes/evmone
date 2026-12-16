@@ -24,6 +24,8 @@ target_sources(
     errors.hpp
     ethash_difficulty.hpp
     ethash_difficulty.cpp
+    frame_proofs.hpp
+    frame_proofs.cpp
     hash_utils.hpp
     host.hpp
     host.cpp

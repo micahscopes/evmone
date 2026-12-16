@@ -113,6 +113,30 @@ with it.
 docker run --entrypoint evmone-bench ethereum/evmone /src/test/benchmarks
 ```
 
+### Experimental frame execution
+
+`execute_frame` enables frame instructions for an Amsterdam call and its
+nested calls. The frame path uses the baseline interpreter, including on
+VMs configured for advanced execution. The host supplies an approval
+journal and the transaction's maximum escrow. Ordinary EVMC calls keep
+their existing instruction set.
+
+For the paired wide-signing drafts, the state library's
+`resolve_wide_proofs` reads an unkeyed type-6 envelope, derives the signing
+preimage and checks the protocol proofs. The caller supplies the leanSPHINCS
+verifier. Transaction admission, frame scheduling and fee settlement remain
+the host's responsibility.
+
+The optional unit tests use the same files as the hevm concrete tests.
+Generate them with `tools/frame-sphincs-vectors` and `tools/frame-mixed-vector`
+from the hevm frame branch. With both absolute paths exported, run
+
+```sh
+export EVMONE_SPHINCS_VECTORS="$PWD/sphincs.txt"
+export EVMONE_MIXED_VECTOR="$PWD/mixed.txt"
+build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_sphincs*'
+```
+
 ## References
 
 1. [Efficient gas calculation algorithm for EVM](docs/efficient_gas_calculation_algorithm.md)

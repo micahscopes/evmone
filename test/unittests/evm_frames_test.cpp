@@ -4,6 +4,9 @@
 #include "evm_fixture.hpp"
 #include <evmone/constants.hpp>
 #include <evmone/frames.hpp>
+#include <test/state/block.hpp>
+#include <test/state/frame_proofs.hpp>
+#include <test/state/host.hpp>
 #include <test/state/state.hpp>
 #include <test/utils/test_state.hpp>
 #include <cstdlib>
@@ -434,4 +437,98 @@ TEST_P(evm, frame_sphincs)
     ASSERT_TRUE(corpus.eof());
     EXPECT_EQ(valid, 10u);
     EXPECT_EQ(invalid, 27u);
+}
+
+TEST_P(evm, frame_mixed)
+{
+    const auto path = std::getenv("EVMONE_MIXED_VECTOR");
+    if (path == nullptr)
+        GTEST_SKIP() << "Set EVMONE_MIXED_VECTOR to the hevm frame-mixed-vector output";
+    const auto corpus = std::getenv("EVMONE_SPHINCS_VECTORS");
+    ASSERT_NE(corpus, nullptr);
+    std::ifstream fixtures{path};
+    std::array<bytes, 10> fields;
+    for (auto& item : fields)
+    {
+        std::string data;
+        ASSERT_TRUE(fixtures >> data);
+        item = evmc::from_hex(data).value();
+    }
+    const auto& [raw, preimage, digest, first, second, sonatina, fe, classic, core, account] =
+        fields;
+    std::ifstream source{corpus};
+    std::string runtime;
+    ASSERT_TRUE(source >> runtime);
+    const bytecode verifier{evmc::from_hex(runtime).value()};
+    rev = Revision::AMSTERDAM;
+    const auto verify = [&](bytes_view key, bytes_view message, bytes_view signature) {
+        bytes cd{0xf2, 0xfd, 0x7e, 0x98};
+        const auto append = [&](bytes_view data) {
+            cd += data;
+            cd.append((32 - data.size() % 32) % 32, 0);
+        };
+        append(key.substr(0, 20));
+        append(key.substr(20));
+        append(message);
+        cd.append(31, 0);
+        cd.push_back(160);
+        cd.append(30, 0);
+        cd.push_back(0x1a);
+        cd.push_back(0x74);
+        append(signature);
+        execute(30000000, verifier, cd);
+        return result.status_code == EVMC_SUCCESS && output.size() == 32 &&
+               intx::be::load<uint256>(std::span{output.data(), output.size()}) == 1;
+    };
+    const auto resolved = state::resolve_wide_proofs(raw, verify);
+    ASSERT_TRUE(resolved);
+    ASSERT_EQ(resolved->preimage, preimage);
+    ASSERT_EQ(bytes_view(resolved->digest.data(), 40), digest);
+    ASSERT_TRUE(resolved->claims.contains(0x81a1_address, first));
+    ASSERT_TRUE(resolved->claims.contains(0x81a3_address, second));
+    ASSERT_EQ(resolved->frames.size(), 4u);
+    for (const auto index : {0u, 1u})
+    {
+        auto modified = raw;
+        const auto& input = resolved->inputs[index];
+        const auto pos = modified.find(input);
+        ASSERT_NE(pos, bytes::npos);
+        modified[pos + input.size() - 1] ^= 1;
+        EXPECT_FALSE(state::resolve_wide_proofs(modified, verify));
+    }
+    TestState initial;
+    const auto sender = resolved->sender;
+    initial[sender].code = account;
+    initial[sender].balance = 1000000000000000000ULL;
+    initial[sender].nonce = resolved->nonce;
+    initial[0x123456_address].code = sonatina;
+    initial[0x123457_address].code = fe;
+    initial[0x123458_address].code = classic;
+    initial[0x123459_address].code = core;
+    state::State world{initial};
+    state::BlockInfo block{};
+    TestBlockHashes hashes;
+    state::Transaction tx{};
+    tx.sender = sender;
+    state::Host real_host{rev, vm, *vm_ctx, world, block, hashes, tx};
+    // The four frames encode to 0x1bb9 bytes. The calldata floor binds.
+    constexpr auto escrow = (12000 + 64 * 0x1bb9) * 1000000000ULL;
+    const FrameContext frame{.claims = resolved->claims,
+        .sender = sender,
+        .signing_hash = intx::be::store<bytes32>(
+            intx::be::load<uint256>(std::span{resolved->digest}.first<32>())),
+        .frames = resolved->frames,
+        .frame_index = 2,
+        .signing_hash_extension = intx::be::load<uint64_t>(std::span{resolved->digest}.last<8>()),
+        .approval_host = &world,
+        .max_cost = intx::be::store<bytes32>(uint256{escrow})};
+    msg = {};
+    msg.gas = 60000;
+    msg.recipient = sender;
+    msg.code_address = sender;
+    result = execute_frame(vm, *vm_ctx, real_host, rev, msg, account, frame);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_EQ(world.payer(), sender);
+    EXPECT_EQ(world.get(sender).nonce, resolved->nonce + 1);
+    EXPECT_EQ(world.get(sender).balance, 1000000000000000000ULL - escrow);
 }

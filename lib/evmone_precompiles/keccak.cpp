@@ -451,7 +451,7 @@ constexpr auto keccakf1600_best = keccakf1600_generic;
 {
     constexpr auto WORD_SIZE = sizeof(uint64_t);
     const auto hash_size = bits / 8;
-    const auto block_size = (1600 - bits * 2) / 8;
+    constexpr size_t block_size = 136;  // Keccak-256 rate, also for the fifth signing lane.
 
     uint64_t state[25] = {};
 
@@ -498,4 +498,9 @@ ethash_hash256 ethash_keccak256(const uint8_t* data, size_t size) noexcept
     ethash_hash256 hash = {};
     keccak(hash.word64s, 256, reinterpret_cast<const std::byte*>(data), size);
     return hash;
+}
+
+void frame_keccak_40(uint64_t out[5], const uint8_t* data, size_t size) noexcept
+{
+    keccak(out, 320, reinterpret_cast<const std::byte*>(data), size);
 }
