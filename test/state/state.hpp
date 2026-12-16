@@ -54,8 +54,16 @@ class State : public FrameApprovalHost
         StorageValue* slot = nullptr;  ///< Storage slot in a node-based container (stable refs).
         bytes32 prev_value;
         evmc_access_status prev_access_status;
+        uint8_t prev_owner;
         bool prev_loaded;  ///< A slot warmed before loading has no value to restore.
     };
+
+    struct JournalFrameRefill
+    {
+        uint64_t owner;
+    };
+
+    std::span<FrameInfo> m_frames;
 
     struct JournalTransientStorageChange
     {
@@ -69,9 +77,9 @@ class State : public FrameApprovalHost
     struct JournalCreate : JournalBase
     {};
 
-    using JournalEntry =
-        std::variant<JournalBalanceChange, JournalAccountFlags, JournalStorageChange,
-            JournalNonceBump, JournalCreate, JournalTransientStorageChange, Approval>;
+    using JournalEntry = std::variant<JournalBalanceChange, JournalAccountFlags,
+        JournalStorageChange, JournalNonceBump, JournalCreate, JournalTransientStorageChange,
+        JournalFrameRefill, Approval>;
 
     /// The read-only view of the initial (cold) state.
     const StateView& m_initial;
@@ -85,6 +93,9 @@ class State : public FrameApprovalHost
 
 public:
     explicit State(const StateView& state_view) noexcept : m_initial{state_view} {}
+    void track_frames(std::span<FrameInfo> frames) noexcept { m_frames = frames; }
+    bool account_frame_storage(const address& addr, const bytes32& key, uint64_t frame_index,
+        bool restored) noexcept override;
     [[nodiscard]] bool sender_approved() const noexcept { return m_approval.sender_approved; }
     [[nodiscard]] std::optional<address> payer() const noexcept { return m_approval.payer; }
     evmc_status_code approve_frame(const address& sender, const address& target, uint8_t scope,

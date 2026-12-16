@@ -27,6 +27,13 @@ constexpr bool is_code_delegated(bytes_view code) noexcept
     return code.size() == DELEGATION_DESIGNATION_SIZE && code.starts_with(DELEGATION_MAGIC);
 }
 
+/// EIP-8141 protocol verifiers cannot redirect calls through account code.
+constexpr bool is_protocol_verifier(const evmc::address& addr) noexcept
+{
+    using namespace evmc::literals;
+    return addr == 0x81a1_address || addr == 0x81a3_address;
+}
+
 /// Get EIP-7702 delegate address from the code of addr, if it is delegated.
 EVMONE_EXPORT std::optional<evmc::address> get_delegate_address(
     const evmc::HostInterface& host, const evmc::address& addr) noexcept;

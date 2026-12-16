@@ -541,8 +541,28 @@ void State::journal_balance_change(Account& acc)
 
 void State::journal_storage_change(StorageValue& slot)
 {
-    m_journal.emplace_back(
-        JournalStorageChange{&slot, slot.current, slot.access_status, slot.loaded});
+    m_journal.emplace_back(JournalStorageChange{
+        &slot, slot.current, slot.access_status, slot.charge_owner, slot.loaded});
+}
+
+bool State::account_frame_storage(
+    const address& addr, const bytes32& key, uint64_t frame_index, bool restored) noexcept
+{
+    if (m_frames.empty())
+        return false;
+    // Host::set_storage journaled the slot, including its previous owner.
+    auto& slot = get_storage(addr, key);
+    const auto owner = slot.charge_owner;
+    slot.charge_owner = restored ? UINT8_MAX : static_cast<uint8_t>(frame_index);
+    if (!restored || owner == frame_index)
+        return false;
+
+    assert(owner < frame_index);
+    auto& charged = m_frames[owner].receipt->state_gas_used;
+    assert(charged >= STORAGE_SET_STATE_GAS);
+    m_journal.emplace_back(JournalFrameRefill{owner});
+    charged -= STORAGE_SET_STATE_GAS;
+    return true;
 }
 
 void State::journal_transient_storage_change(bytes32& slot)
@@ -709,6 +729,11 @@ void State::rollback(size_t checkpoint)
                     else  // Warmed before loading: any later value change is already reverted.
                         assert(e.slot->current == e.slot->original);
                     e.slot->access_status = e.prev_access_status;
+                    e.slot->charge_owner = e.prev_owner;
+                }
+                else if constexpr (std::is_same_v<T, JournalFrameRefill>)
+                {
+                    m_frames[e.owner].receipt->state_gas_used += STORAGE_SET_STATE_GAS;
                 }
                 else if constexpr (std::is_same_v<T, JournalTransientStorageChange>)
                 {

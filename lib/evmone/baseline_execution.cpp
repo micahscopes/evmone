@@ -146,11 +146,30 @@ struct Position
     return nullptr;
 }
 
+// EIP-8141 pure context. State writes are already forbidden by EVMC_STATIC.
+constexpr bool pure_instruction(Opcode op) noexcept
+{
+    return op <= OP_SIGNEXTEND || (op >= OP_LT && op <= OP_CLZ) || op == OP_KECCAK256 ||
+           (op >= OP_CALLVALUE && op <= OP_CODECOPY) || op == OP_RETURNDATASIZE ||
+           op == OP_RETURNDATACOPY || (op >= OP_POP && op <= OP_MSTORE8) ||
+           (op >= OP_JUMP && op <= OP_JUMPDEST) || op == OP_MCOPY ||
+           (op >= OP_PUSH0 && op <= OP_SWAP16) || op == OP_DUPN || op == OP_SWAPN ||
+           op == OP_EXCHANGE || op == OP_RETURN || op == OP_REVERT || op == OP_STATICCALL;
+}
+
 /// A helper to invoke the instruction implementation of the given opcode Op.
 template <Opcode Op>
 [[release_inline]] inline Position invoke(const CostTable& cost_table, const uint256* stack_bottom,
     Position pos, int64_t& gas, ExecutionState& state) noexcept
 {
+    if constexpr (!pure_instruction(Op))
+    {
+        if (state.frame && state.frame->proof_precompile)
+        {
+            state.status = EVMC_STATIC_MODE_VIOLATION;
+            return {nullptr, pos.stack_end};
+        }
+    }
     if (const auto status = check_requirements<Op>(cost_table, gas, pos.stack_end, stack_bottom);
         status != EVMC_SUCCESS)
     {

@@ -93,9 +93,12 @@ using VerifySphincs = std::function<bool(evmc::bytes_view, evmc::bytes_view, evm
 /// Admission runs on decoded, unverified metadata before any signature work.
 using FrameAdmission = std::function<bool(const FrameProofs&)>;
 
-/// Resolve supported protocol proofs for the selected profile.
+using VerifyContract = std::function<bool(const FrameInfo&, evmc::bytes_view)>;
+
+/// Resolve supported protocol and contract proofs for the selected profile.
 /// Frame metadata views refer to inputs in the result. Admission and settlement
 /// remain the caller's responsibility.
 [[nodiscard]] std::optional<FrameProofs> resolve_frame_proofs(FrameProfile profile,
-    evmc::bytes_view transaction, const VerifySphincs& verify, const FrameAdmission& admit = {});
+    evmc::bytes_view transaction, const VerifySphincs& verify, const FrameAdmission& admit = {},
+    const VerifyContract& contract = {});
 }  // namespace evmone::state

@@ -139,8 +139,10 @@ Select `FrameProfile::bogota` for fixed claims, `variable` for length-prefixed
 claims or `wide` for length-prefixed claims with the signing hash extension.
 All three profiles support secp256k1. Only the wide profile supports the
 40-byte leanSPHINCS proof in the mixed fixture.
-Contract proof verifiers and state gas refills that change an earlier
-frame's receipt are outside the current implementation.
+Bogota uses a hashed 36-byte public key and a padded 36-byte message.
+Contract verifiers execute in a separate static context with restricted
+opcodes. Restoring a new storage slot to zero refunds the frame that paid
+for it. The state journal restores both the charge and its owner on rollback.
 `validate_frame_transaction` checks the unkeyed envelope and derives its
 transaction hash without running any proof or account code.
 
@@ -174,6 +176,28 @@ with `tools/frame-fee-vectors "$fees" > fee.txt` from the hevm branch, then run
 `jq -s add "$fees"/*.json > fee-states.json`. The replay starts from each
 fixture’s pre-state and signed bytes. It checks acceptance and the final state
 root, plus the payer, transaction hash and gas receipts on success.
+
+To run the broader replay, generate all state cases at the same execution-specs
+revision with `fill --fork Bogota tests/bogota/eip8141_frame_transactions`.
+Set `states` to the resulting `state_tests/for_bogota/bogota/eip8141_frame_transactions`
+directory and `sphincs` to a checkout of ethereum/lean-sphincs containing
+`e03316dff00781c6e11a9ddaba15d3f6b63a87d5`. The tools verify the fixture and
+Solidity source digests. The build permits a local Solidity 0.8.x compiler
+from 0.8.24 onward by relaxing the exact version pragma.
+
+```sh
+tools/frame-bogota-states "$states" > bogota-states.json
+tools/frame-compact-verifier "$sphincs" > compact.txt
+export EVMONE_BOGOTA_STATES="$PWD/bogota-states.json"
+export EVMONE_COMPACT_VERIFIER="$PWD/compact.txt"
+build/bin/evmone-unittests --gtest_filter='*frame_fee_states*'
+```
+
+This input takes precedence over `EVMONE_FRAME_STATES`. Of 1,621 state cases,
+the test runs all 1,477 signed type-6 transactions, including the 28 fee cases.
+It compares frame logs and receipts and the final state root. Invalid cases
+are checked for rejection without distinguishing exception categories. The
+remaining 144 ordinary transactions are outside this frame-only runner.
 
 ## References
 

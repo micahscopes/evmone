@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Build the 36-byte verifier used by Bogota from ethereum/lean-sphincs.
+set -euo pipefail
+revision=e03316dff00781c6e11a9ddaba15d3f6b63a87d5
+source_file="$revision:evm/src/LeanSphincs.sol"
+digest=$(git -C "$1" show "$source_file" | sha256sum)
+[[ ${digest%% *} == f12b0f0beafafae0b6d71f5877da4e96ccd5dbb5e083c8f817e3e257221bf50e ]]
+git -C "$1" show "$source_file" |
+    sed 's/pragma solidity 0.8.39;/pragma solidity ^0.8.24;/' |
+    solc --via-ir --optimize --optimize-runs 1000000 --evm-version cancun --combined-json bin-runtime - |
+    jq -er '.contracts["<stdin>:LeanSphincs"]["bin-runtime"] | select(length > 0)'

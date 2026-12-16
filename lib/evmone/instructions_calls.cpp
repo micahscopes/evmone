@@ -23,7 +23,7 @@ constexpr auto ACCOUNT_CREATION_COST = 25000;
 inline std::variant<evmc::address, Result> get_target_address(
     const evmc::address& addr, int64_t& gas_left, ExecutionState& state) noexcept
 {
-    if (state.rev < Revision::PRAGUE)
+    if (state.rev < Revision::PRAGUE || (state.frame && is_protocol_verifier(addr)))
         return addr;
 
     const auto delegate_addr = get_delegate_address(state.host, addr);
@@ -103,6 +103,12 @@ Result call_impl(StackTop stack, int64_t gas_left, ExecutionState& state) noexce
 
     const auto gas = stack.pop();
     const auto dst = intx::be::trunc<evmc::address>(stack.pop());
+    if constexpr (Op == OP_STATICCALL)
+    {
+        if (state.frame && state.frame->proof_precompile &&
+            !state.frame->proof_precompile(state.rev, dst))
+            return {EVMC_STATIC_MODE_VIOLATION, gas_left};
+    }
     const auto value = HAS_VALUE_ARG ? stack.pop() : 0;
     const auto has_value = value != 0;
     const auto input_offset_u256 = stack.pop();

@@ -95,6 +95,11 @@ struct FrameInfo
 /// Transaction-scoped approval effects. A host journals these with its account writes.
 struct FrameApprovalHost
 {
+    /// Journal a new slot or its restoration. Return true if a previous
+    /// receipt was credited instead of the current frame's reservoir.
+    virtual bool account_frame_storage(const evmc::address& addr, const evmc::bytes32& key,
+        uint64_t frame_index, bool restored) noexcept = 0;
+
     /// Apply a permitted scope atomically. Failure must leave both state and budget unchanged.
     virtual evmc_status_code approve_frame(const evmc::address& sender, const evmc::address& target,
         uint8_t scope, const evmc::uint256be& max_cost, int64_t& state_gas_left) noexcept = 0;
@@ -124,6 +129,10 @@ struct FrameContext
     bool verify_only_approval = false;
     FrameApprovalHost* approval_host = nullptr;
     evmc::uint256be max_cost{};
+
+    /// Set only during contract proof verification. STATICCALL is then
+    /// restricted to the active precompiles of the selected revision.
+    bool (*proof_precompile)(Revision, const evmc::address&) noexcept = nullptr;
 };
 
 /// Executes a non-proof frame with frame instructions enabled for this call.

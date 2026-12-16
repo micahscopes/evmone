@@ -148,11 +148,18 @@ Result sstore(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
     {
         // The refill part can be done here because gas_left check always succeeds in this case.
         static_assert(COLD_STORAGE_ACCESS + WARM_ACCESS <= CALL_STIPEND);
-        if (status == EVMC_STORAGE_ADDED_DELETED)
-            state.state_gas.refill(gas_left, STORAGE_SET_STATE_GAS);
-        else if (status == EVMC_STORAGE_ADDED &&
-                 !state.charge_state_gas(gas_left, STORAGE_SET_STATE_GAS))
-            return {EVMC_OUT_OF_GAS, gas_left};
+        if (status == EVMC_STORAGE_ADDED_DELETED || status == EVMC_STORAGE_ADDED)
+        {
+            const bool restored = status == EVMC_STORAGE_ADDED_DELETED;
+            if (!restored && !state.charge_state_gas(gas_left, STORAGE_SET_STATE_GAS))
+                return {EVMC_OUT_OF_GAS, gas_left};
+            const bool credited =
+                state.frame && state.frame->approval_host &&
+                state.frame->approval_host->account_frame_storage(
+                    state.msg->recipient, key, state.frame->frame_index, restored);
+            if (restored && !credited)
+                state.state_gas.refill(gas_left, STORAGE_SET_STATE_GAS);
+        }
     }
 
     state.gas_refund += gas_refund;

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# ethereum/execution-specs 0e5e8db25af8371453444d6c8778966a47d219b0
+# Accept one or more eip8141_frame_transactions state fixture directories.
+set -euo pipefail
+inputs=()
+for dir in "$@"; do
+    inputs+=("$dir"/*/*.json)
+done
+(( ${#inputs[@]} > 0 ))
+# Exclude generation metadata and the redundant decoded transaction.
+# Replay only the signed bytes in post.Bogota, with no duplicate case IDs.
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+jq -cesS '
+    (map(length) | add) as $n | add |
+    if length != $n then error("duplicate fixture ID") else
+      with_entries(.value |= {pre,env,config,post})
+    end' "${inputs[@]}" > "$tmp"
+printf "%s  %s\n" 74a22532da426c193b7919451a9a19b63114e7be68844939bba63bb0251ef5d6 "$tmp" | sha256sum --check --status
+cat "$tmp"

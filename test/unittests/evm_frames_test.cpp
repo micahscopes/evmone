@@ -845,28 +845,67 @@ TEST_P(evm, frame_mixed)
 
 TEST_P(evm, frame_fee_states)
 {
-    const auto path = std::getenv("EVMONE_FRAME_STATES");
+    const auto all = std::getenv("EVMONE_BOGOTA_STATES");
+    const auto path = all ? all : std::getenv("EVMONE_FRAME_STATES");
     if (!path)
         GTEST_SKIP();
     std::ifstream input{path};
     const auto fixtures = json::json::parse(input);
-    ASSERT_EQ(fixtures.size(), 28);
+    ASSERT_EQ(fixtures.size(), all ? 1621 : 28);
+    rev = Revision::AMSTERDAM;
+    state::VerifySphincs verify;
+    if (all)
+    {
+        const auto runtime_path = std::getenv("EVMONE_COMPACT_VERIFIER");
+        ASSERT_NE(runtime_path, nullptr);
+        std::ifstream source{runtime_path};
+        std::string runtime;
+        ASSERT_TRUE(source >> runtime);
+        verify = [this, verifier = bytecode{evmc::from_hex(runtime).value()}](
+                     bytes_view key, bytes_view message, bytes_view signature) {
+            if (key.size() != 36 || message.size() != 36 || signature.size() != 5646)
+                return false;
+            bytes cd{0xf2, 0xfd, 0x7e, 0x98};
+            const auto append = [&](bytes_view data) {
+                cd += data;
+                cd.append((32 - data.size() % 32) % 32, 0);
+            };
+            append(key.substr(0, 18));
+            append(key.substr(18));
+            append(message);
+            cd.append(31, 0);
+            cd.push_back(160);
+            cd.append(30, 0);
+            cd.push_back(0x16);
+            cd.push_back(0x0e);
+            append(signature);
+            execute(30000000, verifier, cd);
+            return result.status_code == EVMC_SUCCESS && output.size() == 32 &&
+                   intx::be::load<intx::uint256>(std::span{output.data(), output.size()}) == 1;
+        };
+    }
+    size_t count = 0;
     const TestBlockHashes hashes;
     for (const auto& [name, fixture] : fixtures.items())
     {
         SCOPED_TRACE(name);
+        const auto& post = fixture.at("post").at("Bogota").at(0);
+        const auto raw = from_json<evmc::bytes>(post.at("txbytes"));
+        if (raw.empty() || raw.front() != 6)
+            continue;
+        ++count;
         auto initial = from_json<TestState>(fixture.at("pre"));
         const auto& config = fixture.at("config");
         const auto params = from_json<state::BlobParams>(config.at("blobSchedule").at("Bogota"));
         auto block = from_json_with_rev(fixture.at("env"), Revision::AMSTERDAM, params);
         block.chain_id = from_json<uint64_t>(config.at("chainid"));
-        const auto& post = fixture.at("post").at("Bogota").at(0);
-        const auto raw = from_json<evmc::bytes>(post.at("txbytes"));
         const auto limit = static_cast<uint64_t>(block.gas_limit);
-        const auto result =
-            state::transition_frame_transaction(state::FrameProfile::bogota, initial, block, hashes,
-                {limit, limit, params.max * uint64_t{state::GAS_PER_BLOB}}, vm, *vm_ctx, raw, {});
+        const auto result = state::transition_frame_transaction(state::FrameProfile::bogota,
+            initial, block, hashes, {limit, limit, params.max * uint64_t{state::GAS_PER_BLOB}}, vm,
+            *vm_ctx, raw, verify);
         EXPECT_EQ(result.has_value(), !post.contains("expectException"));
+        if (result.has_value() == post.contains("expectException"))
+            continue;
         if (result)
         {
             initial.apply(result->diff);
@@ -888,9 +927,21 @@ TEST_P(evm, frame_fee_states)
                 EXPECT_EQ(actual.status, from_json<uint64_t>(frames[i].at("status")));
                 EXPECT_EQ(actual.execution_gas_used, from_json<uint64_t>(frames[i].at("gasUsed")));
                 EXPECT_EQ(actual.state_gas_used, from_json<uint64_t>(frames[i].at("stateGasUsed")));
-                EXPECT_TRUE(frames[i].at("logs").empty() && result->logs[i].empty());
+                const auto& logs = frames[i].at("logs");
+                EXPECT_EQ(result->logs[i].size(), logs.size());
+                for (size_t j = 0; j < std::min(logs.size(), result->logs[i].size()); ++j)
+                {
+                    const auto& log = result->logs[i][j];
+                    EXPECT_EQ(log.addr, from_json<evmc::address>(logs[j].at("address")));
+                    EXPECT_EQ(log.data, from_json<evmc::bytes>(logs[j].at("data")));
+                    const auto& topics = logs[j].at("topics");
+                    EXPECT_EQ(log.topics.size(), topics.size());
+                    for (size_t k = 0; k < std::min(topics.size(), log.topics.size()); ++k)
+                        EXPECT_EQ(log.topics[k], from_json<evmc::bytes32>(topics[k]));
+                }
             }
         }
         EXPECT_EQ(state::mpt_hash(initial), from_json<evmc::bytes32>(post.at("hash")));
     }
+    EXPECT_EQ(count, all ? 1477 : 28);
 }

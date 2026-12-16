@@ -231,7 +231,7 @@ std::optional<std::array<uint8_t, 40>> wide_signing_hash(bytes_view transaction)
 }
 
 std::optional<FrameProofs> resolve_frame_proofs(FrameProfile profile, bytes_view transaction,
-    const VerifySphincs& verify, const FrameAdmission& admit)
+    const VerifySphincs& verify, const FrameAdmission& admit, const VerifyContract& contract)
 {
     const bool fixed = profile == FrameProfile::bogota;
     const auto encoding = fixed ? ClaimEncoding::fixed : ClaimEncoding::variable;
@@ -249,18 +249,15 @@ std::optional<FrameProofs> resolve_frame_proofs(FrameProfile profile, bytes_view
         const auto m = fixed ? 32u : data[1];
         const auto key = data.substr(prefix, k);
         const auto sig = data.substr(prefix + k + m);
-        if (!((frame.target == 0x81a1_address && k == 32 && m == 32 && sig.size() == 65 &&
-                  frame.execution_gas_limit >= 3100) ||
-                (profile == FrameProfile::wide && frame.target == 0x81a3_address && k == 40 &&
-                    m == 40 && sig.size() == 6772 && frame.execution_gas_limit >= 23600)))
-            return {};
         bytes claim{data.substr(0, prefix + k + m)};
         auto* message = claim.data() + prefix + k;
-        if (std::all_of(message, message + m, [](auto b) { return b == 0; }))
+        if ((m == 32 || (profile == FrameProfile::wide && m == 40)) &&
+            std::all_of(message, message + m, [](auto b) { return b == 0; }))
             std::copy_n(result.digest.data(), m, message);
-        if (k == 32)
+        if (frame.target == 0x81a1_address)
         {
-            if (sig[0] > 1)
+            if (k != 32 || m != 32 || frame.execution_gas_limit < 3100 || sig.size() != 65 ||
+                sig[0] > 1)
                 return {};
             const auto recovered =
                 crypto::secp256k1::ecrecover(std::span<const uint8_t, 32>{message, 32},
@@ -272,7 +269,28 @@ std::optional<FrameProofs> resolve_frame_proofs(FrameProfile profile, bytes_view
                 !std::equal(key.begin() + 12, key.end(), recovered->bytes))
                 return {};
         }
-        else if (!verify || !verify(key, {message, m}, sig))
+        else if (frame.target == 0x81a3_address)
+        {
+            if (fixed)
+            {
+                // Bogota commits to the hash of a 36-byte public key and
+                // right-pads the signing message to the same width.
+                if (!verify || sig.size() != 36 + 5646 || frame.execution_gas_limit < 21300)
+                    return {};
+                const auto pk = sig.substr(0, 36);
+                const auto hash = keccak256(pk);
+                bytes padded{message, 32};
+                padded.append(4, 0);
+                if (!std::equal(key.begin(), key.end(), hash.bytes) ||
+                    !verify(pk, padded, sig.substr(36)))
+                    return {};
+            }
+            else if (profile != FrameProfile::wide || k != 40 || m != 40 || sig.size() != 6772 ||
+                     frame.execution_gas_limit < 23600 || !verify ||
+                     !verify(key, {message, m}, sig))
+                return {};
+        }
+        else if (!contract || !contract(frame, bytes{claim}.append(sig)))
             return {};
         if (!result.claims.insert(frame.target, claim))
             return {};

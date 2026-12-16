@@ -28,6 +28,9 @@ struct StorageValue
     /// The value has been loaded from the initial state.
     /// A slot may be warmed (EIP-2929) but not read (EIP-7928).
     bool loaded = false;
+
+    /// Index of the frame that paid for a new slot. At most 64 frames are allowed.
+    uint8_t charge_owner = UINT8_MAX;
 };
 
 /// The state account.

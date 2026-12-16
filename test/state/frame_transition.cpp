@@ -37,7 +37,12 @@ FrameReceipt run_frame(
     msg.value = frame.value;
     msg.input_data = frame.data.data();
     msg.input_size = frame.data.size();
-    if (msg.gas < 0 || target == 0x81a1_address || target == 0x81a3_address)
+    if (msg.gas < 0)
+        return halt;
+
+    if (intx::be::load<uint256>(frame.value) > world.get(msg.sender).balance)
+        return {0, limit - static_cast<uint64_t>(msg.gas), 0};
+    if (is_protocol_verifier(target))
         return halt;
 
     if (frame.mode == FrameMode::verify)
@@ -74,9 +79,6 @@ FrameReceipt run_frame(
         if (msg.gas < 0)
             return halt;
     }
-    if (intx::be::load<uint256>(frame.value) > world.get(msg.sender).balance)
-        return {0, limit - static_cast<uint64_t>(msg.gas), 0};
-
     context.frame = &tx;
     const auto result = host.call(msg);
     context.frame = nullptr;
@@ -111,12 +113,41 @@ std::optional<FrameOutcome> transition_frame_transaction(FrameProfile profile,
         fees = limits.fees(block);
         return fees && world.get(envelope.sender).nonce == envelope.nonce;
     };
-    auto decoded = resolve_frame_proofs(profile, raw, verify, admit);
+    const auto contract = [&](const FrameInfo& frame, bytes_view input) {
+        // Proof calls have independent access sets. Nothing they warm or
+        // touch is inherited by another verifier or the transaction body.
+        State isolated{initial};
+        const auto code = isolated.get_code(frame.target);
+        constexpr auto cold = instr::COLD_ACCOUNT_ACCESS_AMSTERDAM;
+        if (is_precompile(rev, frame.target) || code.empty() || is_code_delegated(code) ||
+            frame.execution_gas_limit < cold)
+            return false;
+        const Transaction proof_tx{};
+        Host host{rev, vm, context, isolated, block, hashes, proof_tx};
+        const VerifiedClaims empty{ClaimEncoding::fixed};
+        const FrameContext pure{.claims = empty,
+            .frames = {},
+            .signing_hash_extension = {},
+            .proof_precompile = is_precompile};
+        evmc_message msg{};
+        msg.flags = EVMC_STATIC;
+        msg.sender = entry;
+        msg.recipient = msg.code_address = frame.target;
+        msg.input_data = input.data();
+        msg.input_size = input.size();
+        msg.gas = static_cast<int64_t>(frame.execution_gas_limit) - cold;
+        context.frame = &pure;
+        const auto result = host.call(msg);
+        context.frame = nullptr;
+        return result.status_code == EVMC_SUCCESS;
+    };
+    auto decoded = resolve_frame_proofs(profile, raw, verify, admit, contract);
     if (!decoded)
         return {};
     const auto& budget = decoded->budget;
     const auto sender = decoded->sender;
     auto& frames = decoded->frames;
+    world.track_frames(frames);
 
     Transaction tx{};
     tx.max_gas_price = fees->gas_price;

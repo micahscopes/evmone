@@ -6,6 +6,7 @@
 #include "precompiles.hpp"
 #include "system_contracts.hpp"
 #include <evmone/constants.hpp>
+#include <evmone/delegation.hpp>
 #include <evmone/state_gas.hpp>
 #include <evmone/vm.hpp>
 #include <evmone/vm_context.hpp>
@@ -299,6 +300,15 @@ evmc::Result Host::execute_message(const evmc_message& msg) noexcept
             if (m_rev >= Revision::AMSTERDAM)
                 emit_transfer_log(m_logs, msg.sender, msg.recipient, value);
         }
+    }
+
+    // A direct call to a protocol verifier halts. A delegation pointing
+    // to one executes empty code, even if the verifier account has code.
+    if (m_vm_ctx.frame && is_protocol_verifier(msg.code_address))
+    {
+        if ((msg.flags & EVMC_DELEGATED) == 0)
+            return evmc::Result{EVMC_FAILURE, {.left = msg.state_gas}};
+        return evmc::Result{EVMC_SUCCESS, msg.gas, 0, {.left = msg.state_gas}};
     }
 
     // Calls to precompile address via EIP-7702 delegation execute empty code instead of precompile.
