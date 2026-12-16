@@ -4,6 +4,8 @@
 #include "evm_fixture.hpp"
 #include <evmone/constants.hpp>
 #include <evmone/frames.hpp>
+#include <test/state/state.hpp>
+#include <test/utils/test_state.hpp>
 
 using namespace evmc::literals;
 using namespace evmone;
@@ -231,7 +233,8 @@ TEST_P(evm, frame_compiled_claim_queries)
     msg.input_data = selector.data();
     msg.input_size = selector.size();
     auto context = frame;
-    context.signing_hash = 0x3cde9d5eea3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fd_bytes32;
+    context.signing_hash =
+        0x3cde9d5eea3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fd_bytes32;
     result = execute_frame(vm, *vm_ctx, host, rev, msg, account, context);
     EXPECT_STATUS(EVMC_SUCCESS);
     EXPECT_OUTPUT_INT(1);
@@ -280,4 +283,96 @@ TEST_P(evm, frame_approval_scope)
     EXPECT_EQ(run(Revision::AMSTERDAM), EVMC_ARGUMENT_OUT_OF_RANGE);
     frames[1] = FrameInfo{.mode = FrameMode::proof};
     EXPECT_EQ(run(Revision::AMSTERDAM), EVMC_ARGUMENT_OUT_OF_RANGE);
+}
+
+TEST_P(evm, frame_approve_journals_payment)
+{
+    rev = Revision::AMSTERDAM;
+    const auto sender = 0x1111_address;
+    TestState initial;
+    initial[sender].balance = 100;
+    state::State world{initial};
+    const VerifiedClaims claims{ClaimEncoding::fixed};
+    const std::array frames{FrameInfo{.target = sender, .mode = FrameMode::verify, .flags = 3}};
+    FrameContext frame{.claims = claims,
+        .sender = sender,
+        .frames = frames,
+        .approval_host = &world,
+        .max_cost = 0x65_bytes32};
+    // Return one word and stop before INVALID.
+    const auto code = bytecode{"602a5f52600360205faafe"};
+    execute(code);
+    EXPECT_STATUS(EVMC_UNDEFINED_INSTRUCTION);
+    msg.gas = 1000;
+    msg.recipient = sender;
+    const auto checkpoint = world.checkpoint();
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    EXPECT_STATUS(EVMC_REVERT);
+    EXPECT_GT(result.gas_left, 0);
+    EXPECT_EQ(result.output_size, 0);
+    EXPECT_FALSE(world.sender_approved());
+    EXPECT_FALSE(world.payer());
+    EXPECT_EQ(world.get(sender).nonce, 0);
+    EXPECT_EQ(world.get(sender).balance, 100);
+
+    frame.max_cost = 0x40_bytes32;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(42);
+    EXPECT_TRUE(world.sender_approved());
+    EXPECT_EQ(world.payer(), sender);
+    EXPECT_EQ(world.get(sender).nonce, 1);
+    EXPECT_EQ(world.get(sender).balance, 36);
+
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    EXPECT_STATUS(EVMC_REVERT);
+    EXPECT_EQ(world.get(sender).nonce, 1);
+    EXPECT_EQ(world.get(sender).balance, 36);
+    world.rollback(checkpoint);
+    EXPECT_FALSE(world.sender_approved());
+    EXPECT_FALSE(world.payer());
+    EXPECT_EQ(world.get(sender).nonce, 0);
+    EXPECT_EQ(world.get(sender).balance, 100);
+}
+
+TEST_P(evm, frame_approve_sponsored_sender)
+{
+    rev = Revision::AMSTERDAM;
+    const auto sender = 0x1111_address;
+    const auto sponsor = 0x2222_address;
+    TestState initial;
+    initial[sponsor].balance = 100;
+    state::State world{initial};
+    const VerifiedClaims claims{ClaimEncoding::fixed};
+    const std::array frames{FrameInfo{.target = sender, .mode = FrameMode::verify, .flags = 2},
+        FrameInfo{.target = sponsor, .mode = FrameMode::verify, .flags = 1}};
+    FrameContext frame{.claims = claims,
+        .sender = sender,
+        .frames = frames,
+        .verify_only_approval = true,
+        .approval_host = &world,
+        .max_cost = 0x40_bytes32};
+    msg.gas = 100;
+    msg.recipient = sender;
+    const auto pay = bytecode{"60015f5faa"};
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, pay, frame);
+    EXPECT_STATUS(EVMC_REVERT);
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, bytecode{"60025f5faa"}, frame);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_EQ(result.gas_left, 93);
+    frame.frame_index = 1;
+    msg.recipient = sponsor;
+    msg.state_gas = NEW_ACCOUNT_STATE_GAS - 1;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, pay, frame);
+    EXPECT_STATUS(EVMC_OUT_OF_GAS);
+    EXPECT_FALSE(world.payer());
+    EXPECT_TRUE(world.get(sender).nonexistent);
+    EXPECT_EQ(world.get(sponsor).balance, 100);
+    msg.state_gas = NEW_ACCOUNT_STATE_GAS;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, pay, frame);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_EQ(result.state_gas.left, 0);
+    EXPECT_EQ(world.payer(), sponsor);
+    EXPECT_EQ(world.get(sender).nonce, 1);
+    EXPECT_EQ(world.get(sponsor).balance, 36);
 }

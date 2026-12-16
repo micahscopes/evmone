@@ -1271,6 +1271,32 @@ inline TermResult return_impl(StackTop stack, int64_t gas_left, ExecutionState& 
 inline constexpr auto return_ = return_impl<EVMC_SUCCESS>;
 inline constexpr auto revert = return_impl<EVMC_REVERT>;
 
+inline TermResult approve(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+{
+    if (!check_memory(gas_left, state.memory, stack[0], stack[1]))
+        return {EVMC_OUT_OF_GAS, gas_left};
+
+    const auto& tx = *state.frame;
+    const auto& frame = tx.frames[tx.frame_index];
+    if (state.msg->recipient != frame.target || stack[2] == 0 || stack[2] > 3)
+        return {EVMC_REVERT, gas_left};
+    const auto scope = static_cast<uint8_t>(stack[2]);
+    if ((scope & frame.flags) != scope || ((scope & 2) != 0 && frame.target != tx.sender))
+        return {EVMC_REVERT, gas_left};
+    if (tx.approval_host == nullptr)
+        return {EVMC_FAILURE, gas_left};
+
+    const auto status = tx.approval_host->approve_frame(
+        tx.sender, frame.target, scope, tx.max_cost, state.state_gas.left);
+    if (status == EVMC_SUCCESS)
+    {
+        state.output_size = static_cast<size_t>(stack[1]);
+        if (state.output_size != 0)
+            state.output_offset = static_cast<size_t>(stack[0]);
+    }
+    return {status, gas_left};
+}
+
 inline TermResult selfdestruct(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
 {
     if (state.in_static_mode())

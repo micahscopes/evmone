@@ -12,13 +12,21 @@
 #include "state_diff.hpp"
 #include "state_view.hpp"
 #include "transaction.hpp"
+#include <evmone/frames.hpp>
 #include <variant>
 
 namespace evmone::state
 {
 /// The Ethereum State: the collection of accounts mapped by their addresses.
-class State
+class State : public FrameApprovalHost
 {
+    struct Approval
+    {
+        bool sender_approved = false;
+        std::optional<address> payer;
+    };
+    Approval m_approval;
+
     struct JournalBase
     {
         Account* acc = nullptr;  ///< Account in a node-based container (stable refs).
@@ -57,8 +65,9 @@ class State
     struct JournalCreate : JournalBase
     {};
 
-    using JournalEntry = std::variant<JournalBalanceChange, JournalAccountFlags,
-        JournalStorageChange, JournalNonceBump, JournalCreate, JournalTransientStorageChange>;
+    using JournalEntry =
+        std::variant<JournalBalanceChange, JournalAccountFlags, JournalStorageChange,
+            JournalNonceBump, JournalCreate, JournalTransientStorageChange, Approval>;
 
     /// The read-only view of the initial (cold) state.
     const StateView& m_initial;
@@ -72,6 +81,11 @@ class State
 
 public:
     explicit State(const StateView& state_view) noexcept : m_initial{state_view} {}
+    [[nodiscard]] bool sender_approved() const noexcept { return m_approval.sender_approved; }
+    [[nodiscard]] std::optional<address> payer() const noexcept { return m_approval.payer; }
+    evmc_status_code approve_frame(const address& sender, const address& target, uint8_t scope,
+        const evmc::uint256be& max_cost, int64_t& state_gas_left) noexcept override;
+
     State(const State&) = delete;
     State(State&&) = delete;
     State& operator=(State&&) = delete;

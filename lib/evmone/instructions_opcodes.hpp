@@ -160,6 +160,7 @@ enum Opcode : uint8_t  // NOLINT(*-use-enum-class)
     OP_LOG2 = 0xa2,
     OP_LOG3 = 0xa3,
     OP_LOG4 = 0xa4,
+    OP_APPROVE = 0xaa,
 
     OP_DUPN = 0xe6,
     OP_SWAPN = 0xe7,

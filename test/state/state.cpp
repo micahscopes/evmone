@@ -579,15 +579,54 @@ void clear_value(Account& a) noexcept
 }
 }  // namespace
 
+evmc_status_code State::approve_frame(const address& sender, const address& target, uint8_t scope,
+    const evmc::uint256be& max_cost, int64_t& state_gas_left) noexcept
+{
+    const auto execution = (scope & 2) != 0;
+    const auto payment = (scope & 1) != 0;
+    if (execution && m_approval.sender_approved)
+        return EVMC_REVERT;
+
+    const auto cost = intx::be::load<intx::uint256>(max_cost);
+    if (payment)
+    {
+        if (m_approval.payer || (!execution && !m_approval.sender_approved) ||
+            get(target).balance < cost)
+            return EVMC_REVERT;
+        const auto& account = get(sender);
+        const auto charge = account.is_empty() ? NEW_ACCOUNT_STATE_GAS : 0;
+        if (account.nonce == MAX_NONCE || state_gas_left < charge)
+            return EVMC_OUT_OF_GAS;
+
+        state_gas_left -= charge;
+        auto& sender_account = get_or_create(sender).first;
+        journal_bump_nonce(sender_account);
+        ++sender_account.nonce;
+        if (cost != 0)
+        {
+            auto& payer_account = get(target);
+            journal_balance_change(payer_account);
+            payer_account.balance -= cost;
+        }
+    }
+    m_journal.emplace_back(m_approval);
+    m_approval.sender_approved = true;
+    if (payment)
+        m_approval.payer = target;
+    return EVMC_SUCCESS;
+}
+
 void State::rollback(size_t checkpoint)
 {
     assert(checkpoint <= m_journal.size());
     for (const auto& entry : m_journal | std::views::drop(checkpoint) | std::views::reverse)
     {
         std::visit(
-            [](const auto& e) {
+            [this](const auto& e) {
                 using T = std::decay_t<decltype(e)>;
-                if constexpr (std::is_same_v<T, JournalNonceBump>)
+                if constexpr (std::is_same_v<T, Approval>)
+                    m_approval = e;
+                else if constexpr (std::is_same_v<T, JournalNonceBump>)
                 {
                     auto& a = *e.acc;
                     assert(!a.nonexistent);  // Replayed before the flags entry un-creating it.

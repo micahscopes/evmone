@@ -212,7 +212,7 @@
     ON_OPCODE_UNDEFINED(0xa7)                               \
     ON_OPCODE_UNDEFINED(0xa8)                               \
     ON_OPCODE_UNDEFINED(0xa9)                               \
-    ON_OPCODE_UNDEFINED(0xaa)                               \
+    ON_OPCODE_IDENTIFIER(OP_APPROVE, approve)               \
     ON_OPCODE_UNDEFINED(0xab)                               \
     ON_OPCODE_UNDEFINED(0xac)                               \
     ON_OPCODE_UNDEFINED(0xad)                               \

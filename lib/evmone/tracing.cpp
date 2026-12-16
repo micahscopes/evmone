@@ -16,7 +16,7 @@ namespace
 {
 constexpr bool is_frame_opcode(uint8_t opcode) noexcept
 {
-    return opcode >= OP_TXPARAM && opcode <= OP_HASCLAIM;
+    return opcode == OP_APPROVE || (opcode >= OP_TXPARAM && opcode <= OP_HASCLAIM);
 }
 
 std::string get_name(uint8_t opcode, bool frames)
@@ -64,7 +64,8 @@ class HistogramTracer : public Tracer
         for (size_t i = 0; i < std::size(ctx.counts); ++i)
         {
             if (ctx.counts[i] != 0)
-                m_out << get_name(static_cast<uint8_t>(i), ctx.frames) << ',' << ctx.counts[i] << '\n';
+                m_out << get_name(static_cast<uint8_t>(i), ctx.frames) << ',' << ctx.counts[i]
+                      << '\n';
         }
 
         m_contexts.pop();
@@ -78,7 +79,7 @@ class InstructionCounter : public Tracer
 {
     std::stack<bytes_view> m_codes;
     // Keep activated frame opcodes separate from invalid bytes in ordinary executions.
-    std::array<unsigned, 256 + OP_HASCLAIM - OP_TXPARAM + 1> m_counters{};
+    std::array<unsigned, 256 + OP_HASCLAIM - OP_APPROVE + 1> m_counters{};
     std::string m_out_file_path;
 
     void on_execution_start(
@@ -92,7 +93,7 @@ class InstructionCounter : public Tracer
     {
         const auto& code = m_codes.top();
         const auto op = code[pc];
-        const auto index = state.frame && is_frame_opcode(op) ? 256u + op - OP_TXPARAM : op;
+        const auto index = state.frame && is_frame_opcode(op) ? 256u + op - OP_APPROVE : op;
         ++m_counters[index];
     }
 
@@ -116,7 +117,7 @@ public:
                 first = false;
             else
                 out << ",\n";
-            const auto opcode = static_cast<uint8_t>(i < 256 ? i : i - 256 + OP_TXPARAM);
+            const auto opcode = static_cast<uint8_t>(i < 256 ? i : i - 256 + OP_APPROVE);
             out << "  \"" << get_name(opcode, i >= 256) << "\": " << m_counters[i];
         }
         out << "\n}\n";

@@ -32,6 +32,7 @@ constexpr auto FRAME_COST_TABLES = [] {
     auto tables = COST_TABLES;
     for (auto& table : tables)
     {
+        table[OP_APPROVE] = 0;
         table[OP_TXPARAM] = 2;
         table[OP_FRAMEDATALOAD] = 3;
         table[OP_FRAMEDATACOPY] = 3;

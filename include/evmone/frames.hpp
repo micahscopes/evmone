@@ -92,6 +92,17 @@ struct FrameInfo
     std::optional<FrameReceipt> receipt;
 };
 
+/// Transaction-scoped approval effects. A host journals these with its account writes.
+struct FrameApprovalHost
+{
+    /// Apply a permitted scope atomically. Failure must leave both state and budget unchanged.
+    virtual evmc_status_code approve_frame(const evmc::address& sender, const evmc::address& target,
+        uint8_t scope, const evmc::uint256be& max_cost, int64_t& state_gas_left) noexcept = 0;
+
+protected:
+    ~FrameApprovalHost() = default;
+};
+
 /// Transaction data supplied by the host for one frame and visible to its nested calls.
 struct FrameContext
 {
@@ -111,6 +122,8 @@ struct FrameContext
 
     /// EIPs #12907 restricts approval flags to VERIFY frames.
     bool verify_only_approval = false;
+    FrameApprovalHost* approval_host = nullptr;
+    evmc::uint256be max_cost{};
 };
 
 /// Executes a non-proof frame with frame instructions enabled for this call.

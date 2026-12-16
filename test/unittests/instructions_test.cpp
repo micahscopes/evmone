@@ -27,6 +27,7 @@ consteval bool is_terminating(uint8_t op) noexcept
     switch (op)
     {
     case OP_STOP:
+    case OP_APPROVE:
     case OP_RETURN:
     case OP_REVERT:
     case OP_INVALID:
