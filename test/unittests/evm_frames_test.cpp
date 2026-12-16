@@ -439,6 +439,28 @@ TEST_P(evm, frame_sphincs)
     EXPECT_EQ(invalid, 27u);
 }
 
+TEST(frame_budget, escrow)
+{
+    using intx::uint256;
+    state::BlockInfo block{};
+    block.base_fee = 2;
+    state::FrameBudget budget{100, 90, 5, 1000, 3, 0};
+    EXPECT_EQ(budget.escrow(block), uint256{525});
+    budget.priority_fee_per_gas = ~uint256{0};
+    EXPECT_EQ(budget.escrow(block), uint256{1000});
+    budget.max_fee = 209;
+    EXPECT_FALSE(budget.escrow(block));
+    budget.max_fee = 210;
+    EXPECT_EQ(budget.escrow(block), uint256{210});
+    budget.blob_count = 1;
+    EXPECT_FALSE(budget.escrow(block));
+    block.blob_base_fee = 1;
+    EXPECT_FALSE(budget.escrow(block));
+    budget.max_fee = 1000000;
+    budget.priority_fee_per_gas = 0;
+    EXPECT_EQ(budget.escrow(block), uint256{131282});
+}
+
 TEST(frame_signing, wide_vectors)
 {
     const auto path = std::getenv("EVMONE_WIDE_VECTORS");
@@ -529,8 +551,8 @@ TEST_P(evm, frame_mixed)
     state::Transaction tx{};
     tx.sender = sender;
     state::Host real_host{rev, vm, *vm_ctx, world, block, hashes, tx};
-    // The four frames encode to 0x1bb9 bytes. The calldata floor binds.
-    constexpr auto escrow = (12000 + 64 * 0x1bb9) * 1000000000ULL;
+    const auto escrow = resolved->budget.escrow(block);
+    ASSERT_EQ(escrow, uint256{(12000 + 64 * 0x1bb9) * 1000000000ULL});
     const FrameContext frame{.claims = resolved->claims,
         .sender = sender,
         .signing_hash = intx::be::store<bytes32>(
@@ -539,7 +561,7 @@ TEST_P(evm, frame_mixed)
         .frame_index = 2,
         .signing_hash_extension = intx::be::load<uint64_t>(std::span{resolved->digest}.last<8>()),
         .approval_host = &world,
-        .max_cost = intx::be::store<bytes32>(uint256{escrow})};
+        .max_cost = intx::be::store<bytes32>(*escrow)};
     msg = {};
     msg.gas = 60000;
     msg.recipient = sender;
@@ -548,5 +570,5 @@ TEST_P(evm, frame_mixed)
     EXPECT_STATUS(EVMC_SUCCESS);
     EXPECT_EQ(world.payer(), sender);
     EXPECT_EQ(world.get(sender).nonce, resolved->nonce + 1);
-    EXPECT_EQ(world.get(sender).balance, 1000000000000000000ULL - escrow);
+    EXPECT_EQ(world.get(sender).balance, uint256{1000000000000000000ULL} - *escrow);
 }

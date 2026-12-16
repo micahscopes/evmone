@@ -3,16 +3,33 @@
 #pragma once
 
 #include <evmone/frames.hpp>
+#include <intx/intx.hpp>
 #include <functional>
 #include <vector>
 
 namespace evmone::state
 {
+struct BlockInfo;
+
+struct FrameBudget
+{
+    intx::uint256 execution_limit;
+    intx::uint256 calldata_floor;
+    intx::uint256 state_limit;
+    intx::uint256 max_fee;
+    intx::uint256 priority_fee_per_gas;
+    size_t blob_count = 0;
+
+    /// Return the maximum payment for the block or no value if the cap is insufficient.
+    [[nodiscard]] std::optional<intx::uint256> escrow(const BlockInfo& block) const;
+};
+
 struct WideProofs
 {
     WideProofs() = default;
     WideProofs(const WideProofs&) = delete;
     WideProofs(WideProofs&&) = default;
+    FrameBudget budget{};
     evmc::bytes preimage;
     std::array<uint8_t, 40> digest{};
     VerifiedClaims claims{ClaimEncoding::variable};

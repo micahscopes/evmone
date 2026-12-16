@@ -124,7 +124,9 @@ their existing instruction set.
 For the paired wide-signing drafts, the state library's
 `resolve_wide_proofs` reads an unkeyed type-6 envelope, derives the signing
 preimage and checks the protocol proofs. The caller supplies the leanSPHINCS
-verifier. Transaction admission, frame scheduling and fee settlement remain
+verifier. The resulting budget computes escrow from the block fees, including
+the calldata floor and the transaction fee cap. Transaction admission,
+frame scheduling and fee settlement remain
 the host's responsibility.
 
 The optional unit tests use the same files as the hevm concrete tests.
@@ -136,7 +138,7 @@ include keyed and unkeyed digests. The host does not enforce keyed nonces.
 export EVMONE_SPHINCS_VECTORS="$PWD/sphincs.txt"
 export EVMONE_WIDE_VECTORS="$PWD/wide.txt"
 export EVMONE_MIXED_VECTOR="$PWD/mixed.txt"
-build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_sphincs*:frame_signing.*'
+build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_sphincs*:frame_signing.*:frame_budget.*'
 ```
 
 ## References

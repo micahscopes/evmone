@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "frame_proofs.hpp"
 #include "../utils/rlp.hpp"
+#include "blob_params.hpp"
+#include "block.hpp"
 #include "rlp_decode.hpp"
 #include <evmone_precompiles/keccak.h>
 #include <evmone_precompiles/secp256k1.hpp>
@@ -12,6 +14,24 @@ namespace evmone::state
 using namespace evmc::literals;
 using evmc::bytes;
 using evmc::bytes_view;
+
+std::optional<intx::uint256> FrameBudget::escrow(const BlockInfo& block) const
+{
+    using intx::uint256;
+    if (blob_count != 0 && !block.blob_base_fee)
+        return {};
+    const auto gas = std::max(execution_limit, calldata_floor) + state_limit;
+    const auto required =
+        intx::umul(gas, uint256{block.base_fee}) +
+        intx::umul(uint256{blob_count} * GAS_PER_BLOB, block.blob_base_fee.value_or(0));
+    if (required > max_fee)
+        return {};
+    // The tip product can exceed 256 bits even for an otherwise valid transaction.
+    const auto headroom = max_fee - static_cast<uint256>(required);
+    if (intx::umul(gas, priority_fee_per_gas) >= headroom)
+        return max_fee;
+    return static_cast<uint256>(required) + gas * priority_fee_per_gas;
+}
 
 static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys)
 {
@@ -34,6 +54,12 @@ static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys
     if (!rlp::decode_multi(envelope, fees, blobs) || !envelope.empty())
         return {};
 
+    auto& budget = result.budget;
+    budget.execution_limit = 12000;
+    budget.calldata_floor = 12000 + intx::uint256{frames.size()} * 64;
+    budget.max_fee = fees.first;
+    budget.priority_fee_per_gas = fees.second;
+    budget.blob_count = blobs.size();
     bytes committed;
     result.inputs.reserve(64);
     size_t proof_count = 0;
@@ -77,6 +103,15 @@ static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys
             info.data = data;
             content += rlp::encode(data);
         }
+        // Witness bytes always cost four tokens, including zero bytes.
+        const auto ordinary = info.mode == FrameMode::proof ? 2u + data[0] + data[1] : data.size();
+        const auto zeros = std::ranges::count(bytes_view{data}.substr(0, ordinary), uint8_t{0});
+        budget.execution_limit +=
+            intx::uint256{475} + limits.first +
+            (intx::uint256{data.size()} * 16 - static_cast<size_t>(zeros) * 12);
+        if (value != 0 && info.target != result.sender)
+            budget.execution_limit += 6000;
+        budget.state_limit += limits.second;
         committed += rlp::internal::wrap_list(content);
     }
     if (proof_count == result.frames.size())
