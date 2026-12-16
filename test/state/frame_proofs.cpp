@@ -4,7 +4,10 @@
 #include "../utils/rlp.hpp"
 #include "blob_params.hpp"
 #include "block.hpp"
+#include "hash_utils.hpp"
 #include "rlp_decode.hpp"
+#include "transaction.hpp"
+#include <evmone/constants.hpp>
 #include <evmone_precompiles/keccak.h>
 #include <evmone_precompiles/secp256k1.hpp>
 #include <bit>
@@ -63,7 +66,7 @@ static std::optional<WideProofs> prepare(
     transaction.remove_prefix(1);
     bytes_view envelope, frames;
     std::vector<intx::uint256> keys;
-    uint64_t chain = 0;
+    intx::uint256 chain = 0;
     WideProofs result;
     if (!rlp::take_list_payload(transaction, envelope) || !transaction.empty() ||
         !rlp::decode(envelope, chain) || !rlp::decode(envelope, keys) ||
@@ -77,6 +80,11 @@ static std::optional<WideProofs> prepare(
     if (!rlp::decode_multi(envelope, fees, blobs) || !envelope.empty())
         return {};
 
+    if (!allow_keys &&
+        (result.nonce == MAX_NONCE || blobs.size() > MAX_TX_BLOB_COUNT ||
+            std::ranges::any_of(blobs, [](const auto& hash) { return hash.bytes[0] != 1; })))
+        return {};
+
     auto& budget = result.budget;
     budget.intrinsic = 12000;
     budget.calldata_floor = 12000 + intx::uint256{frames.size()} * 64;
@@ -86,6 +94,8 @@ static std::optional<WideProofs> prepare(
     bytes committed;
     result.inputs.reserve(64);
     size_t proof_count = 0;
+    bool batch = false;
+    bool expiry_seen = false;
     while (!frames.empty())
     {
         bytes_view fields;
@@ -104,6 +114,19 @@ static std::optional<WideProofs> prepare(
         if (!target.empty())
             std::copy(target.begin(), target.end(), info.target.bytes);
         info.mode = static_cast<FrameMode>(mode);
+        const bool continues = (info.flags & 4) != 0;
+        if ((info.mode != FrameMode::sender && value != 0) ||
+            ((info.flags & 2) != 0 && info.target != result.sender) ||
+            ((batch || continues) && ((info.flags & 3) != 0 || info.mode == FrameMode::verify)))
+            return {};
+        batch = continues;
+        if (!target.empty() && info.mode == FrameMode::verify &&
+            info.target == 0x81413f0cf12e9b6a49b1d0439e081c577d57ffff_address)
+        {
+            if (expiry_seen || info.flags != 0 || limits.second != 0 || data.size() != 8)
+                return {};
+            expiry_seen = true;
+        }
         info.execution_gas_limit = limits.first;
         info.state_gas_limit = limits.second;
         info.value = intx::be::store<evmc::bytes32>(value);
@@ -124,6 +147,10 @@ static std::optional<WideProofs> prepare(
             }
             if (data.size() < ordinary)
                 return {};
+            const auto key = encoding == ClaimEncoding::fixed ? bytes_view{data}.substr(0, 32) :
+                                                                bytes_view{data}.substr(2, data[0]);
+            if (std::ranges::all_of(key, [](auto x) { return x == 0; }))
+                return {};
             info.proof_data_size = data.size();
             content +=
                 rlp::encode_tuple(bytes_view{data}.substr(0, ordinary), data.size() - ordinary);
@@ -143,11 +170,12 @@ static std::optional<WideProofs> prepare(
         budget.state_limit += limits.second;
         committed += rlp::internal::wrap_list(content);
     }
-    budget.execution_limit += budget.intrinsic;
-    if (proof_count == result.frames.size())
+    if (result.frames.empty() || batch ||
+        budget.execution_limit + budget.state_limit > std::numeric_limits<uint64_t>::max())
         return {};
-    if (encoding == ClaimEncoding::fixed)
-        return result;
+    budget.execution_limit += budget.intrinsic;
+    if (!allow_keys && std::max(budget.execution_limit, budget.calldata_floor) > MAX_TX_GAS_LIMIT)
+        return {};
     auto payload = rlp::encode(chain) + rlp::encode(keys) + rlp::encode(result.nonce) +
                    rlp::encode(bytes_view{result.sender.bytes, 20}) +
                    rlp::internal::wrap_list(committed);
@@ -158,6 +186,32 @@ static std::optional<WideProofs> prepare(
     result.digest = std::bit_cast<std::array<uint8_t, 40>>(lanes);
 
     return result;
+}
+
+std::optional<FrameValidation> validate_frame_transaction(
+    bytes_view transaction, ClaimEncoding encoding, bool verify_only_approval)
+{
+    const auto prepared = prepare(transaction, false, encoding);
+    if (!prepared)
+        return {};
+    bytes witnesses;
+    for (size_t i = 0; i < prepared->frames.size(); ++i)
+    {
+        const auto& frame = prepared->frames[i];
+        if (verify_only_approval && (frame.flags & 3) != 0 && frame.mode != FrameMode::verify)
+            return {};
+        if (frame.mode == FrameMode::proof)
+        {
+            const bytes_view data = prepared->inputs[i];
+            const auto offset = encoding == ClaimEncoding::fixed ? 64u : 2u + data[0] + data[1];
+            const auto digest = keccak256(data.substr(offset));
+            witnesses.append(digest.bytes, 32);
+        }
+    }
+    const auto witness = keccak256(witnesses);
+    const auto payload =
+        rlp::encode_tuple(bytes_view{prepared->digest.data(), 32}, bytes_view{witness.bytes, 32});
+    return FrameValidation{prepared->sender, prepared->budget, keccak256(bytes{6} + payload)};
 }
 
 std::optional<FrameBudget> frame_budget(bytes_view transaction, ClaimEncoding encoding)

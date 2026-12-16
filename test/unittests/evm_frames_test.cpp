@@ -480,6 +480,33 @@ TEST_P(evm, frame_sphincs)
     EXPECT_EQ(invalid, 27u);
 }
 
+TEST(frame_static, execution_specs)
+{
+    const auto path = std::getenv("EVMONE_TRANSACTION_VECTORS");
+    if (!path)
+        GTEST_SKIP()
+            << "Set EVMONE_TRANSACTION_VECTORS to the hevm frame-transaction-vectors output";
+    std::ifstream fixtures{path};
+    std::string id, raw, expected, sender, intrinsic, hash;
+    size_t count = 0, accepted = 0;
+    while (fixtures >> id >> raw >> expected >> sender >> intrinsic >> hash)
+    {
+        SCOPED_TRACE(id);
+        ++count;
+        const auto tx = evmc::from_hex(raw).value();
+        const auto result = state::validate_frame_transaction(tx, ClaimEncoding::fixed);
+        EXPECT_EQ(result.has_value(), expected == "valid");
+        if (!result)
+            continue;
+        ++accepted;
+        EXPECT_EQ(evmc::hex(bytes_view{result->sender.bytes, 20}), sender);
+        EXPECT_EQ(evmc::hex(bytes_view{result->transaction_hash.bytes, 32}), hash);
+        EXPECT_EQ(result->budget.intrinsic, intx::from_string<intx::uint256>("0x" + intrinsic));
+    }
+    EXPECT_EQ(count, 78u);
+    EXPECT_EQ(accepted, 22u);
+}
+
 TEST(frame_budget, execution_specs)
 {
     const auto path = std::getenv("EVMONE_FEE_VECTORS");

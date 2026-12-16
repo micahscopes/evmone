@@ -127,7 +127,10 @@ preimage and checks the protocol proofs. The caller supplies the leanSPHINCS
 verifier. The resulting budget computes escrow from the block fees, including
 the calldata floor and the transaction fee cap. Given final receipt charges
 and the refund counter, `FrameBudget::settle` computes gas and the fee split.
-Admission, scheduling and balance updates remain the host's responsibility.
+`State::settle_frame` applies the split once against the approved escrow.
+The host remains responsible for block capacity, nonce checks and scheduling.
+`validate_frame_transaction` checks the unkeyed envelope and derives its
+transaction hash without running any proof or account code.
 
 The optional unit tests use the same files as the hevm concrete tests.
 Generate them with `tools/frame-sphincs-vectors`, `tools/frame-mixed-vector`,
@@ -137,11 +140,19 @@ include keyed and unkeyed digests. The host does not enforce keyed nonces.
 
 ```sh
 export EVMONE_SPHINCS_VECTORS="$PWD/sphincs.txt"
+export EVMONE_TRANSACTION_VECTORS="$PWD/transactions.txt"
 export EVMONE_FEE_VECTORS="$PWD/fee.txt"
 export EVMONE_WIDE_VECTORS="$PWD/wide.txt"
 export EVMONE_MIXED_VECTOR="$PWD/mixed.txt"
-build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_sphincs*:frame_signing.*:frame_budget.*'
+build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_sphincs*:frame_signing.*:frame_budget.*:frame_static.*'
 ```
+
+For the 78 transaction checks, run the hevm tool
+`tools/frame-transaction-vectors` on the directory
+`transaction_tests/for_bogota/bogota/eip8141_frame_transactions` from the
+[frame fixtures](https://github.com/ethereum/execution-specs/tree/0e5e8db25af8371453444d6c8778966a47d219b0)
+and save its output as `transactions.txt`. The checks compare acceptance
+and, for valid transactions, the sender, intrinsic gas and transaction hash.
 
 ## References
 

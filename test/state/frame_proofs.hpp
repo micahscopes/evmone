@@ -49,6 +49,17 @@ struct FrameBudget
 [[nodiscard]] std::optional<FrameBudget> frame_budget(
     evmc::bytes_view transaction, ClaimEncoding encoding);
 
+struct FrameValidation
+{
+    evmc::address sender;
+    FrameBudget budget;
+    evmc::bytes32 transaction_hash;
+};
+
+/// Validate an unkeyed type-6 envelope without executing any frame.
+[[nodiscard]] std::optional<FrameValidation> validate_frame_transaction(
+    evmc::bytes_view transaction, ClaimEncoding encoding, bool verify_only_approval = false);
+
 struct WideProofs
 {
     WideProofs() = default;
