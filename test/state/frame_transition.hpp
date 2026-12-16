@@ -24,10 +24,10 @@ struct FrameOutcome
     StateDiff diff;
 };
 
-/// Execute an unkeyed wide-signing transaction on an isolated state overlay.
+/// Execute an unkeyed frame transaction on an isolated state overlay.
 /// The caller supplies remaining block capacity and the leanSPHINCS verifier.
-[[nodiscard]] std::optional<FrameOutcome> transition_wide(const StateView& initial,
-    const BlockInfo& block, const BlockHashes& hashes, FrameCapacity capacity, VM& vm,
-    VMContext& context, bytes_view raw, const VerifySphincs& verify,
+[[nodiscard]] std::optional<FrameOutcome> transition_frame_transaction(FrameProfile profile,
+    const StateView& initial, const BlockInfo& block, const BlockHashes& hashes,
+    FrameCapacity capacity, VM& vm, VMContext& context, bytes_view raw, const VerifySphincs& verify,
     bool verify_only_approval = false);
 }  // namespace evmone::state

@@ -122,20 +122,23 @@ journal and the transaction's maximum escrow. Ordinary EVMC calls keep
 their existing instruction set.
 
 For the paired wide-signing drafts, the state library's
-`resolve_wide_proofs` reads an unkeyed type-6 envelope, derives the signing
+`resolve_frame_proofs` reads an unkeyed type-6 envelope, derives the signing
 preimage and checks the protocol proofs. The caller supplies the leanSPHINCS
 verifier. The resulting budget computes escrow from the block fees, including
 the calldata floor and the transaction fee cap. Given final receipt charges
 and the refund counter, `FrameBudget::settle` computes gas and the fee split.
 `State::settle_frame` applies the split once against the approved escrow.
-The optional `transition_wide` state transition takes the remaining block
+The optional `transition_frame_transaction` state transition takes the remaining block
 capacity and an unkeyed envelope. It checks the nonce and fee budget before
 verifying signatures. It runs the frames in order and returns receipts, logs
 and a state diff. A rejected transaction leaves the input state unchanged.
 The caller supplies the leanSPHINCS verifier and selects whether approval
 is restricted to VERIFY. Ordinary transactions use the existing transition.
 
-The runner supports the two protocol proof types in the mixed fixture.
+Select `FrameProfile::bogota` for fixed claims, `variable` for length-prefixed
+claims or `wide` for length-prefixed claims with the signing hash extension.
+All three profiles support secp256k1. Only the wide profile supports the
+40-byte leanSPHINCS proof in the mixed fixture.
 Contract proof verifiers and state gas refills that change an earlier
 frame's receipt are outside the current implementation.
 `validate_frame_transaction` checks the unkeyed envelope and derives its
@@ -151,9 +154,10 @@ include keyed and unkeyed digests. The host does not enforce keyed nonces.
 export EVMONE_SPHINCS_VECTORS="$PWD/sphincs.txt"
 export EVMONE_TRANSACTION_VECTORS="$PWD/transactions.txt"
 export EVMONE_FEE_VECTORS="$PWD/fee.txt"
+export EVMONE_FRAME_STATES="$PWD/fee-states.json"
 export EVMONE_WIDE_VECTORS="$PWD/wide.txt"
 export EVMONE_MIXED_VECTOR="$PWD/mixed.txt"
-build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_schedule*:*frame_sphincs*:frame_signing.*:frame_budget.*:frame_static.*'
+build/bin/evmone-unittests --gtest_filter='*frame_fee_states*:*frame_mixed*:*frame_schedule*:*frame_sphincs*:frame_signing.*:frame_budget.*:frame_static.*'
 ```
 
 For the 78 transaction checks, run the hevm tool
@@ -162,6 +166,14 @@ For the 78 transaction checks, run the hevm tool
 [frame fixtures](https://github.com/ethereum/execution-specs/tree/0e5e8db25af8371453444d6c8778966a47d219b0)
 and save its output as `transactions.txt`. The checks compare acceptance
 and, for valid transactions, the sender, intrinsic gas and transaction hash.
+
+For the 28 fee tests, generate the Bogota state fixtures from the same revision
+with `fill --fork Bogota tests/bogota/eip8141_frame_transactions/test_fee_budget.py`.
+Set `fees` to the resulting `fee_budget` directory. Check the six file hashes
+with `tools/frame-fee-vectors "$fees" > fee.txt` from the hevm branch, then run
+`jq -s add "$fees"/*.json > fee-states.json`. The replay starts from each
+fixture’s pre-state and signed bytes. It checks acceptance and the final state
+root, plus the payer, transaction hash and gas receipts on success.
 
 ## References
 

@@ -46,7 +46,9 @@ FrameReceipt run_frame(
         if (!is_precompile(rev, target) && world.get_code(target).empty())
         {
             // Default verification proves the target address over the signing hash.
-            bytes claim{32, 32};
+            bytes claim;
+            if (tx.claims.encoding() == ClaimEncoding::variable)
+                claim = {32, 32};
             claim.append(12, 0);
             claim.append(target.bytes, 20);
             claim.append(tx.signing_hash.bytes, 32);
@@ -86,15 +88,16 @@ FrameReceipt run_frame(
 }
 }  // namespace
 
-std::optional<FrameOutcome> transition_wide(const StateView& initial, const BlockInfo& block,
-    const BlockHashes& hashes, FrameCapacity capacity, VM& vm, VMContext& context, bytes_view raw,
-    const VerifySphincs& verify, bool verify_only_approval)
+std::optional<FrameOutcome> transition_frame_transaction(FrameProfile profile,
+    const StateView& initial, const BlockInfo& block, const BlockHashes& hashes,
+    FrameCapacity capacity, VM& vm, VMContext& context, bytes_view raw, const VerifySphincs& verify,
+    bool verify_only_approval)
 {
     if (context.frame != nullptr)
         return {};
     State world{initial};
     std::optional<FrameFees> fees;
-    const auto admit = [&](const WideProofs& envelope) {
+    const auto admit = [&](const FrameProofs& envelope) {
         if (envelope.chain_id != block.chain_id)
             return false;
         for (const auto& f : envelope.frames)
@@ -108,7 +111,7 @@ std::optional<FrameOutcome> transition_wide(const StateView& initial, const Bloc
         fees = limits.fees(block);
         return fees && world.get(envelope.sender).nonce == envelope.nonce;
     };
-    auto decoded = resolve_wide_proofs(raw, verify, admit);
+    auto decoded = resolve_frame_proofs(profile, raw, verify, admit);
     if (!decoded)
         return {};
     const auto& budget = decoded->budget;
@@ -128,8 +131,10 @@ std::optional<FrameOutcome> transition_wide(const StateView& initial, const Bloc
         .signing_hash = intx::be::store<bytes32>(
             intx::be::load<uint256>(std::span<const uint8_t, 40>{decoded->digest}.first<32>())),
         .frames = frames,
-        .signing_hash_extension =
-            intx::be::load<uint64_t>(std::span<const uint8_t, 40>{decoded->digest}.last<8>()),
+        .signing_hash_extension = profile != FrameProfile::wide ?
+                                      std::nullopt :
+                                      std::optional{intx::be::load<uint64_t>(
+                                          std::span<const uint8_t, 40>{decoded->digest}.last<8>())},
         .verify_only_approval = verify_only_approval,
         .approval_host = &world,
         .max_cost = intx::be::store<bytes32>(fees->escrow)};

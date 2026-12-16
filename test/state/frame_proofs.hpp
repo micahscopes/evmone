@@ -60,11 +60,18 @@ struct FrameValidation
 [[nodiscard]] std::optional<FrameValidation> validate_frame_transaction(
     evmc::bytes_view transaction, ClaimEncoding encoding, bool verify_only_approval = false);
 
-struct WideProofs
+enum class FrameProfile
 {
-    WideProofs() = default;
-    WideProofs(const WideProofs&) = delete;
-    WideProofs(WideProofs&&) = default;
+    bogota,
+    variable,
+    wide
+};
+
+struct FrameProofs
+{
+    FrameProofs() = default;
+    FrameProofs(const FrameProofs&) = delete;
+    FrameProofs(FrameProofs&&) = default;
     FrameBudget budget{};
     evmc::bytes preimage;
     std::array<uint8_t, 40> digest{};
@@ -84,11 +91,11 @@ using VerifySphincs = std::function<bool(evmc::bytes_view, evmc::bytes_view, evm
     evmc::bytes_view transaction);
 
 /// Admission runs on decoded, unverified metadata before any signature work.
-using FrameAdmission = std::function<bool(const WideProofs&)>;
+using FrameAdmission = std::function<bool(const FrameProofs&)>;
 
-/// Resolve the two protocol proof types in the unkeyed wide-signing envelope.
+/// Resolve supported protocol proofs for the selected profile.
 /// Frame metadata views refer to inputs in the result. Admission and settlement
 /// remain the caller's responsibility.
-[[nodiscard]] std::optional<WideProofs> resolve_wide_proofs(
+[[nodiscard]] std::optional<FrameProofs> resolve_frame_proofs(FrameProfile profile,
     evmc::bytes_view transaction, const VerifySphincs& verify, const FrameAdmission& admit = {});
 }  // namespace evmone::state

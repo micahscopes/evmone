@@ -9,7 +9,9 @@
 #include <test/state/frame_transition.hpp>
 #include <test/state/host.hpp>
 #include <test/state/state.hpp>
+#include <test/utils/mpt_hash.hpp>
 #include <test/utils/rlp.hpp>
+#include <test/utils/statetest.hpp>
 #include <test/utils/test_state.hpp>
 #include <cstdlib>
 #include <fstream>
@@ -701,8 +703,8 @@ TEST_P(evm, frame_schedule)
     block.gas_limit = 1000000;
     TestBlockHashes hashes;
     const auto run = [&](const bytes& frames, bool restricted = false) {
-        return state::transition_wide(
-            initial, block, hashes, {1000000, 0, 0}, vm, *vm_ctx, envelope(frames), {}, restricted);
+        return state::transition_frame_transaction(state::FrameProfile::wide, initial, block,
+            hashes, {1000000, 0, 0}, vm, *vm_ctx, envelope(frames), {}, restricted);
     };
     const auto approve = frame(1, 3, sender);
     const auto normal = frame(2, 0, writer);
@@ -770,7 +772,10 @@ TEST_P(evm, frame_mixed)
         return result.status_code == EVMC_SUCCESS && output.size() == 32 &&
                intx::be::load<uint256>(std::span{output.data(), output.size()}) == 1;
     };
-    const auto resolved = state::resolve_wide_proofs(raw, verify);
+    EXPECT_FALSE(state::resolve_frame_proofs(state::FrameProfile::bogota, raw, verify));
+    EXPECT_FALSE(state::resolve_frame_proofs(state::FrameProfile::variable, raw, verify));
+    EXPECT_EQ(verifier_calls, 0u);
+    const auto resolved = state::resolve_frame_proofs(state::FrameProfile::wide, raw, verify);
     ASSERT_TRUE(resolved);
     ASSERT_EQ(resolved->preimage, preimage);
     ASSERT_EQ(bytes_view(resolved->digest.data(), 40), digest);
@@ -784,7 +789,7 @@ TEST_P(evm, frame_mixed)
         const auto pos = modified.find(input);
         ASSERT_NE(pos, bytes::npos);
         modified[pos + input.size() - 1] ^= 1;
-        EXPECT_FALSE(state::resolve_wide_proofs(modified, verify));
+        EXPECT_FALSE(state::resolve_frame_proofs(state::FrameProfile::wide, modified, verify));
     }
     TestState initial;
     const auto sender = resolved->sender;
@@ -802,7 +807,8 @@ TEST_P(evm, frame_mixed)
     constexpr auto floor = 12000 + 64 * 0x1bb9;
     const state::FrameCapacity capacity{floor, 0, 0};
     const auto transition = [&](const TestState& pre, state::FrameCapacity left) {
-        return state::transition_wide(pre, block, hashes, left, vm, *vm_ctx, raw, verify);
+        return state::transition_frame_transaction(
+            state::FrameProfile::wide, pre, block, hashes, left, vm, *vm_ctx, raw, verify);
     };
     const auto prior_calls = verifier_calls;
     EXPECT_FALSE(transition(initial, {floor - 1, 0, 0}));
@@ -835,4 +841,56 @@ TEST_P(evm, frame_mixed)
     EXPECT_EQ(initial[sender].nonce, resolved->nonce + 1);
     EXPECT_EQ(initial[sender].balance, uint256{1000000000000000000ULL} - escrow);
     EXPECT_EQ(initial[block.coinbase].balance, escrow);
+}
+
+TEST_P(evm, frame_fee_states)
+{
+    const auto path = std::getenv("EVMONE_FRAME_STATES");
+    if (!path)
+        GTEST_SKIP();
+    std::ifstream input{path};
+    const auto fixtures = json::json::parse(input);
+    ASSERT_EQ(fixtures.size(), 28);
+    const TestBlockHashes hashes;
+    for (const auto& [name, fixture] : fixtures.items())
+    {
+        SCOPED_TRACE(name);
+        auto initial = from_json<TestState>(fixture.at("pre"));
+        const auto& config = fixture.at("config");
+        const auto params = from_json<state::BlobParams>(config.at("blobSchedule").at("Bogota"));
+        auto block = from_json_with_rev(fixture.at("env"), Revision::AMSTERDAM, params);
+        block.chain_id = from_json<uint64_t>(config.at("chainid"));
+        const auto& post = fixture.at("post").at("Bogota").at(0);
+        const auto raw = from_json<evmc::bytes>(post.at("txbytes"));
+        const auto limit = static_cast<uint64_t>(block.gas_limit);
+        const auto result =
+            state::transition_frame_transaction(state::FrameProfile::bogota, initial, block, hashes,
+                {limit, limit, params.max * uint64_t{state::GAS_PER_BLOB}}, vm, *vm_ctx, raw, {});
+        EXPECT_EQ(result.has_value(), !post.contains("expectException"));
+        if (result)
+        {
+            initial.apply(result->diff);
+            const auto& receipt = post.at("receipt");
+            const auto validated =
+                state::validate_frame_transaction(raw, ClaimEncoding::fixed, false);
+            ASSERT_TRUE(validated);
+            EXPECT_EQ(validated->transaction_hash,
+                from_json<evmc::bytes32>(receipt.at("transactionHash")));
+            EXPECT_EQ(result->payer, from_json<evmc::address>(receipt.at("payer")));
+            EXPECT_EQ(
+                result->settlement.gas_used, from_json<uint64_t>(receipt.at("cumulativeGasUsed")));
+            const auto& frames = receipt.at("frameReceipts");
+            ASSERT_EQ(result->receipts.size(), frames.size());
+            for (size_t i = 0; i < frames.size(); ++i)
+            {
+                SCOPED_TRACE(i);
+                const auto& actual = result->receipts[i];
+                EXPECT_EQ(actual.status, from_json<uint64_t>(frames[i].at("status")));
+                EXPECT_EQ(actual.execution_gas_used, from_json<uint64_t>(frames[i].at("gasUsed")));
+                EXPECT_EQ(actual.state_gas_used, from_json<uint64_t>(frames[i].at("stateGasUsed")));
+                EXPECT_TRUE(frames[i].at("logs").empty() && result->logs[i].empty());
+            }
+        }
+        EXPECT_EQ(state::mpt_hash(initial), from_json<evmc::bytes32>(post.at("hash")));
+    }
 }

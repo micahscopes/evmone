@@ -58,7 +58,7 @@ std::optional<FrameSettlement> FrameBudget::settle(const BlockInfo& block,
         gas, std::max(execution, calldata_floor), state_used, burned, tip, remaining - tip};
 }
 
-static std::optional<WideProofs> prepare(
+static std::optional<FrameProofs> prepare(
     bytes_view transaction, bool allow_keys, ClaimEncoding encoding)
 {
     if (transaction.empty() || transaction.front() != 6)
@@ -67,7 +67,7 @@ static std::optional<WideProofs> prepare(
     bytes_view envelope, frames;
     std::vector<intx::uint256> keys;
     uint64_t chain = 0;
-    WideProofs result;
+    FrameProofs result;
     if (!rlp::take_list_payload(transaction, envelope) || !transaction.empty() ||
         !rlp::decode(envelope, chain) || !rlp::decode(envelope, keys) ||
         (!allow_keys && !keys.empty()) ||
@@ -230,28 +230,32 @@ std::optional<std::array<uint8_t, 40>> wide_signing_hash(bytes_view transaction)
     return {};
 }
 
-std::optional<WideProofs> resolve_wide_proofs(
-    bytes_view transaction, const VerifySphincs& verify, const FrameAdmission& admit)
+std::optional<FrameProofs> resolve_frame_proofs(FrameProfile profile, bytes_view transaction,
+    const VerifySphincs& verify, const FrameAdmission& admit)
 {
-    auto prepared = prepare(transaction, false, ClaimEncoding::variable);
+    const bool fixed = profile == FrameProfile::bogota;
+    const auto encoding = fixed ? ClaimEncoding::fixed : ClaimEncoding::variable;
+    auto prepared = prepare(transaction, false, encoding);
     if (!prepared || (admit && !admit(*prepared)))
         return {};
     auto& result = *prepared;
+    result.claims = VerifiedClaims{encoding};
+    const auto prefix = fixed ? 0u : 2u;
     for (size_t i = 0; i < result.frames.size() && result.frames[i].mode == FrameMode::proof; ++i)
     {
         const auto& frame = result.frames[i];
         const bytes_view data = result.inputs[i];
-        const auto k = data[0];
-        const auto m = data[1];
-        const auto key = data.substr(2, k);
-        const auto sig = data.substr(2u + k + m);
+        const auto k = fixed ? 32u : data[0];
+        const auto m = fixed ? 32u : data[1];
+        const auto key = data.substr(prefix, k);
+        const auto sig = data.substr(prefix + k + m);
         if (!((frame.target == 0x81a1_address && k == 32 && m == 32 && sig.size() == 65 &&
                   frame.execution_gas_limit >= 3100) ||
-                (frame.target == 0x81a3_address && k == 40 && m == 40 && sig.size() == 6772 &&
-                    frame.execution_gas_limit >= 23600)))
+                (profile == FrameProfile::wide && frame.target == 0x81a3_address && k == 40 &&
+                    m == 40 && sig.size() == 6772 && frame.execution_gas_limit >= 23600)))
             return {};
-        bytes claim{data.substr(0, 2u + k + m)};
-        auto* message = claim.data() + 2 + k;
+        bytes claim{data.substr(0, prefix + k + m)};
+        auto* message = claim.data() + prefix + k;
         if (std::all_of(message, message + m, [](auto b) { return b == 0; }))
             std::copy_n(result.digest.data(), m, message);
         if (k == 32)
