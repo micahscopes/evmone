@@ -128,7 +128,16 @@ verifier. The resulting budget computes escrow from the block fees, including
 the calldata floor and the transaction fee cap. Given final receipt charges
 and the refund counter, `FrameBudget::settle` computes gas and the fee split.
 `State::settle_frame` applies the split once against the approved escrow.
-The host remains responsible for block capacity, nonce checks and scheduling.
+The optional `transition_wide` state transition takes the remaining block
+capacity and an unkeyed envelope. It checks the nonce and fee budget before
+verifying signatures. It runs the frames in order and returns receipts, logs
+and a state diff. A rejected transaction leaves the input state unchanged.
+The caller supplies the leanSPHINCS verifier and selects whether approval
+is restricted to VERIFY. Ordinary transactions use the existing transition.
+
+The runner supports the two protocol proof types in the mixed fixture.
+Contract proof verifiers and state gas refills that change an earlier
+frame's receipt are outside the current implementation.
 `validate_frame_transaction` checks the unkeyed envelope and derives its
 transaction hash without running any proof or account code.
 
@@ -144,7 +153,7 @@ export EVMONE_TRANSACTION_VECTORS="$PWD/transactions.txt"
 export EVMONE_FEE_VECTORS="$PWD/fee.txt"
 export EVMONE_WIDE_VECTORS="$PWD/wide.txt"
 export EVMONE_MIXED_VECTOR="$PWD/mixed.txt"
-build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_sphincs*:frame_signing.*:frame_budget.*:frame_static.*'
+build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_schedule*:*frame_sphincs*:frame_signing.*:frame_budget.*:frame_static.*'
 ```
 
 For the 78 transaction checks, run the hevm tool

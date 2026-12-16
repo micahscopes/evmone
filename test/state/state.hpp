@@ -148,6 +148,7 @@ public:
 
     /// Journals a create over a pre-existing account; revert resets its nonce and code.
     void journal_create(Account& acc);
+    void clear_frame_transient_storage();
 
     void journal_account_flags(Account& acc);
 

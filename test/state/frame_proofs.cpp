@@ -66,7 +66,7 @@ static std::optional<WideProofs> prepare(
     transaction.remove_prefix(1);
     bytes_view envelope, frames;
     std::vector<intx::uint256> keys;
-    intx::uint256 chain = 0;
+    uint64_t chain = 0;
     WideProofs result;
     if (!rlp::take_list_payload(transaction, envelope) || !transaction.empty() ||
         !rlp::decode(envelope, chain) || !rlp::decode(envelope, keys) ||
@@ -91,6 +91,8 @@ static std::optional<WideProofs> prepare(
     budget.max_fee = fees.first;
     budget.priority_fee_per_gas = fees.second;
     budget.blob_count = blobs.size();
+    result.chain_id = chain;
+    result.blob_hashes = std::move(blobs);
     bytes committed;
     result.inputs.reserve(64);
     size_t proof_count = 0;
@@ -228,10 +230,11 @@ std::optional<std::array<uint8_t, 40>> wide_signing_hash(bytes_view transaction)
     return {};
 }
 
-std::optional<WideProofs> resolve_wide_proofs(bytes_view transaction, const VerifySphincs& verify)
+std::optional<WideProofs> resolve_wide_proofs(
+    bytes_view transaction, const VerifySphincs& verify, const FrameAdmission& admit)
 {
     auto prepared = prepare(transaction, false, ClaimEncoding::variable);
-    if (!prepared)
+    if (!prepared || (admit && !admit(*prepared)))
         return {};
     auto& result = *prepared;
     for (size_t i = 0; i < result.frames.size() && result.frames[i].mode == FrameMode::proof; ++i)

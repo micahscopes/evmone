@@ -6,8 +6,10 @@
 #include <evmone/frames.hpp>
 #include <test/state/block.hpp>
 #include <test/state/frame_proofs.hpp>
+#include <test/state/frame_transition.hpp>
 #include <test/state/host.hpp>
 #include <test/state/state.hpp>
+#include <test/utils/rlp.hpp>
 #include <test/utils/test_state.hpp>
 #include <cstdlib>
 #include <fstream>
@@ -670,6 +672,61 @@ TEST(frame_signing, wide_vectors)
     EXPECT_EQ(count, 18u);
 }
 
+TEST_P(evm, frame_schedule)
+{
+    const auto sender = 0x1111_address;
+    const auto writer = 0x2222_address;
+    const auto failing = 0x3333_address;
+    const auto skipped = 0x4444_address;
+    const auto frame = [](uint64_t mode, uint64_t flags, address target) {
+        return rlp::internal::wrap_list(rlp::encode(mode) + rlp::encode(flags) +
+                                        rlp::encode(bytes_view{target.bytes, 20}) +
+                                        rlp::encode_tuple(uint64_t{50000}, uint64_t{0}) +
+                                        rlp::encode(uint64_t{0}) + rlp::encode(bytes_view{}));
+    };
+    const auto envelope = [&](const bytes& frames) {
+        return bytes{6} +
+               rlp::internal::wrap_list(
+                   rlp::encode(uint64_t{1}) + bytes{0xc0, 0x80} +
+                   rlp::encode(bytes_view{sender.bytes, 20}) + rlp::internal::wrap_list(frames) +
+                   rlp::encode_tuple(uint64_t{1000000}, uint64_t{1}) + bytes{0xc0});
+    };
+    TestState initial;
+    initial[sender].balance = 1000000;
+    initial[sender].code = bytecode{"60035f5faa"};
+    initial[writer].code = bytecode{"5f5fa000"};  // LOG0
+    initial[failing].code = bytecode{"5f5ffd"};
+    initial[skipped].code = bytecode{"fe"};
+    state::BlockInfo block{};
+    block.gas_limit = 1000000;
+    TestBlockHashes hashes;
+    const auto run = [&](const bytes& frames, bool restricted = false) {
+        return state::transition_wide(
+            initial, block, hashes, {1000000, 0, 0}, vm, *vm_ctx, envelope(frames), {}, restricted);
+    };
+    const auto approve = frame(1, 3, sender);
+    const auto normal = frame(2, 0, writer);
+    EXPECT_FALSE(run(normal + approve));
+    EXPECT_FALSE(run(frame(0, 3, sender), true));
+    ASSERT_TRUE(run(frame(0, 3, sender)));
+    const auto result_tx = run(
+        approve + frame(0, 4, writer) + frame(0, 4, failing) + frame(0, 0, skipped) + normal, true);
+    ASSERT_TRUE(result_tx);
+    ASSERT_EQ(result_tx->receipts.size(), 5u);
+    EXPECT_EQ(result_tx->receipts[1].status, 1);
+    EXPECT_EQ(result_tx->receipts[2].status, 0);
+    EXPECT_EQ(result_tx->receipts[3].status, 2);
+    EXPECT_EQ(result_tx->receipts[3].execution_gas_used, 0);
+    EXPECT_EQ(result_tx->receipts[4].status, 1);
+    EXPECT_EQ(result_tx->receipts[1].execution_gas_used, result_tx->receipts[4].execution_gas_used);
+    EXPECT_TRUE(result_tx->logs[1].empty());
+    EXPECT_EQ(result_tx->logs[4].size(), 1u);
+    // A later VERIFY failure invalidates even an already approved transaction.
+    EXPECT_FALSE(run(approve + normal + frame(1, 0, failing)));
+    EXPECT_EQ(initial[sender].balance, 1000000);
+    EXPECT_EQ(initial[sender].nonce, 0);
+}
+
 TEST_P(evm, frame_mixed)
 {
     const auto path = std::getenv("EVMONE_MIXED_VECTOR");
@@ -692,7 +749,9 @@ TEST_P(evm, frame_mixed)
     ASSERT_TRUE(source >> runtime);
     const bytecode verifier{evmc::from_hex(runtime).value()};
     rev = Revision::AMSTERDAM;
+    size_t verifier_calls = 0;
     const auto verify = [&](bytes_view key, bytes_view message, bytes_view signature) {
+        ++verifier_calls;
         bytes cd{0xf2, 0xfd, 0x7e, 0x98};
         const auto append = [&](bytes_view data) {
             cd += data;
@@ -736,30 +795,44 @@ TEST_P(evm, frame_mixed)
     initial[0x123457_address].code = fe;
     initial[0x123458_address].code = classic;
     initial[0x123459_address].code = core;
-    state::State world{initial};
     state::BlockInfo block{};
+    block.gas_limit = 100000000;
+    block.coinbase = 0xbeef_address;
     TestBlockHashes hashes;
-    state::Transaction tx{};
-    tx.sender = sender;
-    state::Host real_host{rev, vm, *vm_ctx, world, block, hashes, tx};
-    const auto escrow = resolved->budget.fees(block).value().escrow;
-    ASSERT_EQ(escrow, uint256{(12000 + 64 * 0x1bb9) * 1000000000ULL});
-    const FrameContext frame{.claims = resolved->claims,
-        .sender = sender,
-        .signing_hash = intx::be::store<bytes32>(
-            intx::be::load<uint256>(std::span{resolved->digest}.first<32>())),
-        .frames = resolved->frames,
-        .frame_index = 2,
-        .signing_hash_extension = intx::be::load<uint64_t>(std::span{resolved->digest}.last<8>()),
-        .approval_host = &world,
-        .max_cost = intx::be::store<bytes32>(escrow)};
-    msg = {};
-    msg.gas = 60000;
-    msg.recipient = sender;
-    msg.code_address = sender;
-    result = execute_frame(vm, *vm_ctx, real_host, rev, msg, account, frame);
-    EXPECT_STATUS(EVMC_SUCCESS);
-    EXPECT_EQ(world.payer(), sender);
-    EXPECT_EQ(world.get(sender).nonce, resolved->nonce + 1);
-    EXPECT_EQ(world.get(sender).balance, uint256{1000000000000000000ULL} - escrow);
+    constexpr auto floor = 12000 + 64 * 0x1bb9;
+    const state::FrameCapacity capacity{floor, 0, 0};
+    const auto transition = [&](const TestState& pre, state::FrameCapacity left) {
+        return state::transition_wide(pre, block, hashes, left, vm, *vm_ctx, raw, verify);
+    };
+    const auto prior_calls = verifier_calls;
+    EXPECT_FALSE(transition(initial, {floor - 1, 0, 0}));
+    ++initial[sender].nonce;
+    EXPECT_FALSE(transition(initial, capacity));
+    --initial[sender].nonce;
+    EXPECT_EQ(verifier_calls, prior_calls);
+    initial[sender].code = bytecode{"60035f5faa"};  // Direct payment approval.
+    const auto simple = transition(initial, capacity);
+    ASSERT_TRUE(simple);
+    initial[sender].code = bytecode{"5f5ffd"};
+    EXPECT_FALSE(transition(initial, capacity));
+    initial[sender].code = bytecode{"00"};
+    EXPECT_FALSE(transition(initial, capacity));
+    initial[sender].code = account;
+    const auto outcome = transition(initial, capacity);
+    ASSERT_TRUE(outcome);
+    ASSERT_EQ(outcome->receipts.size(), 4u);
+    for (const auto& receipt : outcome->receipts)
+        EXPECT_EQ(receipt.status, 1);
+    EXPECT_EQ(outcome->receipts[0].execution_gas_used, 3100);
+    EXPECT_EQ(outcome->receipts[1].execution_gas_used, 23600);
+    EXPECT_GT(outcome->receipts[2].execution_gas_used, simple->receipts[2].execution_gas_used);
+    EXPECT_EQ(outcome->receipts[3].execution_gas_used, 3000);
+    EXPECT_EQ(outcome->payer, sender);
+    EXPECT_EQ(outcome->settlement.gas_used, uint256{floor});
+    const uint256 escrow = floor * 1000000000ULL;
+    EXPECT_EQ(initial[sender].nonce, resolved->nonce);
+    initial.apply(outcome->diff);
+    EXPECT_EQ(initial[sender].nonce, resolved->nonce + 1);
+    EXPECT_EQ(initial[sender].balance, uint256{1000000000000000000ULL} - escrow);
+    EXPECT_EQ(initial[block.coinbase].balance, escrow);
 }

@@ -70,6 +70,8 @@ struct WideProofs
     std::array<uint8_t, 40> digest{};
     VerifiedClaims claims{ClaimEncoding::variable};
     evmc::address sender;
+    uint64_t chain_id = 0;
+    std::vector<evmc::bytes32> blob_hashes;
     uint64_t nonce = 0;
     std::vector<FrameInfo> frames;
     std::vector<evmc::bytes> inputs;
@@ -81,9 +83,12 @@ using VerifySphincs = std::function<bool(evmc::bytes_view, evmc::bytes_view, evm
 [[nodiscard]] std::optional<std::array<uint8_t, 40>> wide_signing_hash(
     evmc::bytes_view transaction);
 
+/// Admission runs on decoded, unverified metadata before any signature work.
+using FrameAdmission = std::function<bool(const WideProofs&)>;
+
 /// Resolve the two protocol proof types in the unkeyed wide-signing envelope.
 /// Frame metadata views refer to inputs in the result. Admission and settlement
 /// remain the caller's responsibility.
 [[nodiscard]] std::optional<WideProofs> resolve_wide_proofs(
-    evmc::bytes_view transaction, const VerifySphincs& verify);
+    evmc::bytes_view transaction, const VerifySphincs& verify, const FrameAdmission& admit = {});
 }  // namespace evmone::state

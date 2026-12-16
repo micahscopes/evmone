@@ -651,6 +651,18 @@ bool State::settle_frame(const address& coinbase, const FrameSettlement& settlem
     return true;
 }
 
+void State::clear_frame_transient_storage()
+{
+    // Keep the slot addresses stable for older journal entries.
+    for (auto& [_, account] : m_modified)
+        for (auto& entry : account.transient_storage)
+            if (!is_zero(entry.second))
+            {
+                journal_transient_storage_change(entry.second);
+                entry.second = {};
+            }
+}
+
 void State::rollback(size_t checkpoint)
 {
     assert(checkpoint <= m_journal.size());
