@@ -24,6 +24,10 @@ struct WideProofs
 
 using VerifySphincs = std::function<bool(evmc::bytes_view, evmc::bytes_view, evmc::bytes_view)>;
 
+/// Compute the signing digest without checking proofs or admitting nonce keys.
+[[nodiscard]] std::optional<std::array<uint8_t, 40>> wide_signing_hash(
+    evmc::bytes_view transaction);
+
 /// Resolve the two protocol proof types in the unkeyed wide-signing envelope.
 /// Frame metadata views refer to inputs in the result. Admission and settlement
 /// remain the caller's responsibility.

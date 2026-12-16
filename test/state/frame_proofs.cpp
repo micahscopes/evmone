@@ -13,16 +13,18 @@ using namespace evmc::literals;
 using evmc::bytes;
 using evmc::bytes_view;
 
-std::optional<WideProofs> resolve_wide_proofs(bytes_view transaction, const VerifySphincs& verify)
+static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys)
 {
     if (transaction.empty() || transaction.front() != 6)
         return {};
     transaction.remove_prefix(1);
-    bytes_view envelope, keys, frames;
+    bytes_view envelope, frames;
+    std::vector<intx::uint256> keys;
     uint64_t chain = 0;
     WideProofs result;
     if (!rlp::take_list_payload(transaction, envelope) || !transaction.empty() ||
-        !rlp::decode(envelope, chain) || !rlp::take_list_payload(envelope, keys) || !keys.empty() ||
+        !rlp::decode(envelope, chain) || !rlp::decode(envelope, keys) ||
+        (!allow_keys && !keys.empty()) ||
         !rlp::decode_multi(envelope, result.nonce, result.sender) ||
         !rlp::take_list_payload(envelope, frames))
         return {};
@@ -79,7 +81,7 @@ std::optional<WideProofs> resolve_wide_proofs(bytes_view transaction, const Veri
     }
     if (proof_count == result.frames.size())
         return {};
-    auto payload = rlp::encode(chain) + bytes{0xc0} + rlp::encode(result.nonce) +
+    auto payload = rlp::encode(chain) + rlp::encode(keys) + rlp::encode(result.nonce) +
                    rlp::encode(bytes_view{result.sender.bytes, 20}) +
                    rlp::internal::wrap_list(committed);
     payload += suffix;
@@ -88,7 +90,23 @@ std::optional<WideProofs> resolve_wide_proofs(bytes_view transaction, const Veri
     frame_keccak_40(lanes.data(), result.preimage.data(), result.preimage.size());
     result.digest = std::bit_cast<std::array<uint8_t, 40>>(lanes);
 
-    for (size_t i = 0; i < proof_count; ++i)
+    return result;
+}
+
+std::optional<std::array<uint8_t, 40>> wide_signing_hash(bytes_view transaction)
+{
+    if (const auto prepared = prepare(transaction, true))
+        return prepared->digest;
+    return {};
+}
+
+std::optional<WideProofs> resolve_wide_proofs(bytes_view transaction, const VerifySphincs& verify)
+{
+    auto prepared = prepare(transaction, false);
+    if (!prepared)
+        return {};
+    auto& result = *prepared;
+    for (size_t i = 0; i < result.frames.size() && result.frames[i].mode == FrameMode::proof; ++i)
     {
         const auto& frame = result.frames[i];
         const bytes_view data = result.inputs[i];
@@ -124,6 +142,6 @@ std::optional<WideProofs> resolve_wide_proofs(bytes_view transaction, const Veri
         if (!result.claims.insert(frame.target, claim))
             return {};
     }
-    return result;
+    return prepared;
 }
 }  // namespace evmone::state

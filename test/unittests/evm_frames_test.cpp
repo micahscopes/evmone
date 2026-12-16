@@ -439,6 +439,24 @@ TEST_P(evm, frame_sphincs)
     EXPECT_EQ(invalid, 27u);
 }
 
+TEST(frame_signing, wide_vectors)
+{
+    const auto path = std::getenv("EVMONE_WIDE_VECTORS");
+    if (path == nullptr)
+        GTEST_SKIP() << "Set EVMONE_WIDE_VECTORS to the hevm frame-wide-vectors output";
+    std::ifstream fixtures{path};
+    std::string name, raw, expected;
+    size_t count = 0;
+    while (fixtures >> name >> raw >> expected)
+    {
+        const auto digest = evmone::state::wide_signing_hash(evmc::from_hex(raw).value());
+        ASSERT_TRUE(digest) << name;
+        EXPECT_EQ(evmc::hex(bytes_view{digest->data(), digest->size()}), expected) << name;
+        ++count;
+    }
+    EXPECT_EQ(count, 18u);
+}
+
 TEST_P(evm, frame_mixed)
 {
     const auto path = std::getenv("EVMONE_MIXED_VECTOR");
