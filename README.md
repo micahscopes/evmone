@@ -125,13 +125,14 @@ For the paired wide-signing drafts, the state library's
 `resolve_wide_proofs` reads an unkeyed type-6 envelope, derives the signing
 preimage and checks the protocol proofs. The caller supplies the leanSPHINCS
 verifier. The resulting budget computes escrow from the block fees, including
-the calldata floor and the transaction fee cap. Transaction admission,
-frame scheduling and fee settlement remain
-the host's responsibility.
+the calldata floor and the transaction fee cap. Given final receipt charges
+and the refund counter, `FrameBudget::settle` computes gas and the fee split.
+Admission, scheduling and balance updates remain the host's responsibility.
 
 The optional unit tests use the same files as the hevm concrete tests.
 Generate them with `tools/frame-sphincs-vectors`, `tools/frame-mixed-vector`,
-`tools/frame-wide-vectors` and `tools/frame-fee-vectors` from the hevm frame branch. The 18 signing cases
+`tools/frame-wide-vectors` and `tools/frame-fee-vectors` from the hevm frame
+branch. The 18 signing cases
 include keyed and unkeyed digests. The host does not enforce keyed nonces.
 
 ```sh

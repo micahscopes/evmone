@@ -439,26 +439,41 @@ TEST_P(evm, frame_sphincs)
     EXPECT_EQ(invalid, 27u);
 }
 
-TEST(frame_budget, tip_products)
+TEST(frame_budget, execution_specs)
 {
     const auto path = std::getenv("EVMONE_FEE_VECTORS");
     if (path == nullptr)
         GTEST_SKIP() << "Set EVMONE_FEE_VECTORS to the hevm frame-fee-vectors output";
     std::ifstream fixtures{path};
-    std::string raw, base, cost, price, used, reward, before, after;
+    std::string file, action, raw, base, blob, cost, price, used, reward, before, after;
     size_t count = 0;
-    while (fixtures >> raw >> base >> cost >> price >> used >> reward >> before >> after)
+    while (fixtures >> file >> action >> raw >> base >> blob)
     {
         const auto tx = evmc::from_hex(raw).value();
         const auto budget = state::frame_budget(tx, ClaimEncoding::fixed);
         ASSERT_TRUE(budget);
-        EXPECT_FALSE(state::frame_budget(tx, ClaimEncoding::variable));
+        SCOPED_TRACE(file);
+        ++count;
+        if (file == "tip_products_beyond_256_bits.json")
+            EXPECT_FALSE(state::frame_budget(tx, ClaimEncoding::variable));
         state::BlockInfo block{};
         block.base_fee = std::stoull(base, nullptr, 16);
+        block.blob_base_fee = std::stoull(blob, nullptr, 16);
         const auto fees = budget->fees(block);
+        if (action == "short")
+        {
+            EXPECT_FALSE(fees);
+            continue;
+        }
         ASSERT_TRUE(fees);
-        EXPECT_EQ(fees->escrow, intx::from_string<intx::uint256>("0x" + cost));
-        EXPECT_EQ(fees->gas_price, intx::from_string<intx::uint256>("0x" + price));
+        if (action == "funded")
+            continue;  // Execution fails later in this case.
+        ASSERT_EQ(action, "settle");
+        ASSERT_TRUE(fixtures >> cost >> price >> used >> reward >> before >> after);
+        if (cost != "-")
+            EXPECT_EQ(fees->escrow, intx::from_string<intx::uint256>("0x" + cost));
+        if (price != "-")
+            EXPECT_EQ(fees->gas_price, intx::from_string<intx::uint256>("0x" + price));
         const auto value = [](const std::string& s) {
             return intx::from_string<intx::uint256>("0x" + s);
         };
@@ -478,9 +493,8 @@ TEST(frame_budget, tip_products)
         EXPECT_EQ(value(before) - fees->escrow + settlement->payer_refund, value(after));
         EXPECT_EQ(
             settlement->burned + settlement->priority_fee + settlement->payer_refund, fees->escrow);
-        ++count;
     }
-    EXPECT_EQ(count, 3u);
+    EXPECT_EQ(count, 28u);
 }
 
 TEST(frame_budget, settlement)
