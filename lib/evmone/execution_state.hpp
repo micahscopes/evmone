@@ -171,6 +171,14 @@ public:
     /// The frame's state-gas counters (EIP-8037).
     StateGas state_gas;
 
+    /// EIP-8141 prohibits paying a state charge from the execution budget.
+    [[nodiscard]] bool charge_state_gas(int64_t& gas_left, int64_t cost) noexcept
+    {
+        if (frame != nullptr && state_gas.left < cost)
+            return false;
+        return state_gas.charge(gas_left, cost);
+    }
+
     /// Stack space allocation.
     ///
     /// This is the last field to make other fields' offsets of reasonable values.
@@ -195,6 +203,7 @@ public:
     {
         gas_refund = 0;
         state_gas = {{.left = message.state_gas}};
+        frame = nullptr;
         memory.clear();
         msg = &message;
         host = {host_interface, host_ctx};

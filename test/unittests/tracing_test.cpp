@@ -6,6 +6,7 @@
 #include <evmc/evmc.hpp>
 #include <evmc/mocked_host.hpp>
 #include <evmone/evmone.hpp>
+#include <evmone/frames.hpp>
 #include <evmone/instructions_traits.hpp>
 #include <evmone/tracing.hpp>
 #include <evmone/vm.hpp>
@@ -46,13 +47,17 @@ protected:
     void TearDown() override { vm.remove_tracers(); }
 
     std::string trace(
-        bytes_view code, int32_t depth = 0, uint32_t flags = 0, Revision rev = Revision::BERLIN)
+        bytes_view code, int32_t depth = 0, uint32_t flags = 0, Revision rev = Revision::BERLIN,
+        const evmone::FrameContext* frame = nullptr)
     {
         evmc_message msg{};
         msg.depth = depth;
         msg.flags = flags;
         msg.gas = 1000000;
-        evmone::execute(vm, *m_vm_ctx, host, rev, msg, code);
+        if (frame)
+            evmone::execute_frame(vm, *m_vm_ctx, host, rev, msg, code, *frame);
+        else
+            evmone::execute(vm, *m_vm_ctx, host, rev, msg, code);
         auto result = trace_stream.str();
         trace_stream.str({});
         return result;
@@ -342,4 +347,19 @@ TEST_F(tracing, trace_create_instruction)
 {"pc":12,"op":96,"gas":"0x3b0b","gasCost":"0x3","memSize":32,"stack":["0x20"],"returnData":"0x60016000526001601ff3","depth":1,"refund":0,"opName":"PUSH1"}
 {"pc":14,"op":243,"gas":"0x3b08","gasCost":"0x0","memSize":32,"stack":["0x20","0x0"],"returnData":"0x60016000526001601ff3","depth":1,"refund":0,"opName":"RETURN"}
 )");
+}
+
+TEST_F(tracing, frame_opcode_cost_and_name)
+{
+    vm.add_tracer(evmone::create_instruction_tracer(trace_stream));
+    const std::array frames{evmone::FrameInfo{}};
+    const evmone::VerifiedClaims claims{evmone::ClaimEncoding::fixed};
+    const evmone::FrameContext context{.claims = claims, .frames = frames};
+    const auto code = bytecode{0} + evmone::OP_TXPARAM;
+    const auto enabled = trace(code, 0, 0, Revision::AMSTERDAM, &context);
+    EXPECT_THAT(enabled, HasSubstr(R"("gasCost":"0x2")"));
+    EXPECT_THAT(enabled, HasSubstr(R"("opName":"TXPARAM")"));
+    const auto disabled = trace(code, 0, 0, Revision::AMSTERDAM);
+    EXPECT_THAT(disabled, HasSubstr(R"("opName":"0xb0")"));
+    EXPECT_THAT(disabled, HasSubstr(R"("gasCost":"0xffff")"));
 }

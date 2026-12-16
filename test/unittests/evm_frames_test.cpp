@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "evm_fixture.hpp"
+#include <evmone/constants.hpp>
 #include <evmone/frames.hpp>
 
 using namespace evmc::literals;
@@ -227,4 +228,22 @@ TEST_P(evm, frame_sonatina_claim_query)
     result = execute_frame(vm, *vm_ctx, host, rev, msg, account, context);
     EXPECT_STATUS(EVMC_SUCCESS);
     EXPECT_OUTPUT_INT(0);
+}
+
+TEST_P(evm, frame_state_budget)
+{
+    rev = Revision::AMSTERDAM;
+    const std::array frames{FrameInfo{}};
+    const VerifiedClaims claims{ClaimEncoding::fixed};
+    const FrameContext context{.claims = claims, .frames = frames};
+    msg.gas = 1000000;
+    msg.state_gas = STORAGE_SET_STATE_GAS - 1;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, sstore(0, 1), context);
+    EXPECT_STATUS(EVMC_OUT_OF_GAS);
+
+    msg.state_gas = STORAGE_SET_STATE_GAS;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, sstore(1, 1), context);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_EQ(result.state_gas.left, 0);
+    EXPECT_EQ(result.state_gas.spilled, 0);
 }

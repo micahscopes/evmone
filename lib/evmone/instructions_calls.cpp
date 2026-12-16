@@ -158,7 +158,7 @@ Result call_impl(StackTop stack, int64_t gas_left, ExecutionState& state) noexce
         {
             if (state.rev >= Revision::AMSTERDAM)
             {
-                if (!state.state_gas.charge(gas_left, NEW_ACCOUNT_STATE_GAS))
+                if (!state.charge_state_gas(gas_left, NEW_ACCOUNT_STATE_GAS))
                     return {EVMC_OUT_OF_GAS, gas_left};
                 new_account_charged = true;
             }
@@ -312,7 +312,7 @@ Result create_impl(StackTop stack, int64_t gas_left, ExecutionState& state) noex
     bool new_account_charged = false;
     if (state.rev >= Revision::AMSTERDAM && !state.host.account_exists(msg.recipient))
     {
-        if (!state.state_gas.charge(gas_left, NEW_ACCOUNT_STATE_GAS))
+        if (!state.charge_state_gas(gas_left, NEW_ACCOUNT_STATE_GAS))
             return {EVMC_OUT_OF_GAS, gas_left};
         new_account_charged = true;
     }

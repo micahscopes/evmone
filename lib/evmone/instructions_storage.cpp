@@ -151,7 +151,7 @@ Result sstore(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
         if (status == EVMC_STORAGE_ADDED_DELETED)
             state.state_gas.refill(gas_left, STORAGE_SET_STATE_GAS);
         else if (status == EVMC_STORAGE_ADDED &&
-                 !state.state_gas.charge(gas_left, STORAGE_SET_STATE_GAS))
+                 !state.charge_state_gas(gas_left, STORAGE_SET_STATE_GAS))
             return {EVMC_OUT_OF_GAS, gas_left};
     }
 

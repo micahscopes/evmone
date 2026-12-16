@@ -1299,7 +1299,7 @@ inline TermResult selfdestruct(StackTop stack, int64_t gas_left, ExecutionState&
                     // the state-gas is not consumed.
                     if ((gas_left -= ACCOUNT_WRITE) < 0)
                         return {EVMC_OUT_OF_GAS, gas_left};
-                    if (!state.state_gas.charge(gas_left, NEW_ACCOUNT_STATE_GAS))
+                    if (!state.charge_state_gas(gas_left, NEW_ACCOUNT_STATE_GAS))
                         return {EVMC_OUT_OF_GAS, gas_left};
                 }
                 else

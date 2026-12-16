@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "tracing.hpp"
+#include "baseline_instruction_table.hpp"
 #include "execution_state.hpp"
 #include "instructions_traits.hpp"
 #include <evmc/hex.hpp>
@@ -13,10 +14,15 @@ namespace evmone
 {
 namespace
 {
-std::string get_name(uint8_t opcode)
+constexpr bool is_frame_opcode(uint8_t opcode) noexcept
+{
+    return opcode >= OP_TXPARAM && opcode <= OP_HASCLAIM;
+}
+
+std::string get_name(uint8_t opcode, bool frames)
 {
     // TODO: Create constexpr tables of names (maybe even per revision).
-    const auto name = instr::traits[opcode].name;
+    const auto name = !frames && is_frame_opcode(opcode) ? nullptr : instr::traits[opcode].name;
     return (name != nullptr) ? name : "0x" + evmc::hex(opcode);
 }
 
@@ -28,6 +34,7 @@ class HistogramTracer : public Tracer
         const int32_t depth;
         const uint8_t* const code;
         uint32_t counts[256]{};
+        bool frames = false;
 
         Context(int32_t _depth, const uint8_t* _code) noexcept : depth{_depth}, code{_code} {}
     };
@@ -42,9 +49,10 @@ class HistogramTracer : public Tracer
     }
 
     void on_instruction_start(uint32_t pc, const intx::uint256* /*stack_top*/, int /*stack_height*/,
-        int64_t /*gas*/, const ExecutionState& /*state*/) noexcept override
+        int64_t /*gas*/, const ExecutionState& state) noexcept override
     {
         auto& ctx = m_contexts.top();
+        ctx.frames = state.frame != nullptr;
         ++ctx.counts[ctx.code[pc]];
     }
 
@@ -56,7 +64,7 @@ class HistogramTracer : public Tracer
         for (size_t i = 0; i < std::size(ctx.counts); ++i)
         {
             if (ctx.counts[i] != 0)
-                m_out << get_name(static_cast<uint8_t>(i)) << ',' << ctx.counts[i] << '\n';
+                m_out << get_name(static_cast<uint8_t>(i), ctx.frames) << ',' << ctx.counts[i] << '\n';
         }
 
         m_contexts.pop();
@@ -69,7 +77,8 @@ public:
 class InstructionCounter : public Tracer
 {
     std::stack<bytes_view> m_codes;
-    std::array<unsigned, 256> m_counters{};
+    // Keep activated frame opcodes separate from invalid bytes in ordinary executions.
+    std::array<unsigned, 256 + OP_HASCLAIM - OP_TXPARAM + 1> m_counters{};
     std::string m_out_file_path;
 
     void on_execution_start(
@@ -79,10 +88,12 @@ class InstructionCounter : public Tracer
     }
 
     void on_instruction_start(uint32_t pc, const intx::uint256* /*stack_top*/, int /*stack_height*/,
-        int64_t /*gas*/, const ExecutionState& /*state*/) noexcept override
+        int64_t /*gas*/, const ExecutionState& state) noexcept override
     {
         const auto& code = m_codes.top();
-        m_counters[code[pc]]++;
+        const auto op = code[pc];
+        const auto index = state.frame && is_frame_opcode(op) ? 256u + op - OP_TXPARAM : op;
+        ++m_counters[index];
     }
 
     void on_execution_end(const evmc_result& /*result*/) noexcept override { m_codes.pop(); }
@@ -105,7 +116,8 @@ public:
                 first = false;
             else
                 out << ",\n";
-            out << "  \"" << get_name(static_cast<uint8_t>(i)) << "\": " << m_counters[i];
+            const auto opcode = static_cast<uint8_t>(i < 256 ? i : i - 256 + OP_TXPARAM);
+            out << "  \"" << get_name(opcode, i >= 256) << "\": " << m_counters[i];
         }
         out << "\n}\n";
     }
@@ -153,11 +165,12 @@ class InstructionTracer : public Tracer
         const auto& ctx = m_contexts.top();
 
         const auto opcode = ctx.code[pc];
+        const auto& costs = baseline::get_baseline_cost_table(state.rev, state.frame != nullptr);
         m_out << "{";
         m_out << R"("pc":)" << std::dec << pc;
         m_out << R"(,"op":)" << std::dec << int{opcode};
         m_out << R"(,"gas":"0x)" << std::hex << gas << '"';
-        m_out << R"(,"gasCost":"0x)" << std::hex << instr::gas_costs[state.rev][opcode] << '"';
+        m_out << R"(,"gasCost":"0x)" << std::hex << costs[opcode] << '"';
 
         // Full memory can be dumped as evmc::hex({state.memory.data(), state.memory.size()}),
         // but this should not be done by default. Adding --tracing=+memory option would be nice.
@@ -168,7 +181,7 @@ class InstructionTracer : public Tracer
             m_out << R"(,"returnData":"0x)" << evmc::hex(state.return_data) << '"';
         m_out << R"(,"depth":)" << std::dec << (ctx.depth + 1);
         m_out << R"(,"refund":)" << std::dec << state.gas_refund;
-        m_out << R"(,"opName":")" << get_name(opcode) << '"';
+        m_out << R"(,"opName":")" << get_name(opcode, state.frame != nullptr) << '"';
 
         m_out << "}\n";
     }
