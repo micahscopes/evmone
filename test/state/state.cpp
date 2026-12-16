@@ -4,6 +4,7 @@
 
 #include "state.hpp"
 #include "../utils/stdx/utility.hpp"
+#include "frame_proofs.hpp"
 #include "host.hpp"
 #include "precompiles.hpp"
 #include "state_view.hpp"
@@ -584,7 +585,7 @@ evmc_status_code State::approve_frame(const address& sender, const address& targ
 {
     const auto execution = (scope & 2) != 0;
     const auto payment = (scope & 1) != 0;
-    if (execution && m_approval.sender_approved)
+    if (scope == 0 || scope > 3 || (execution && (target != sender || m_approval.sender_approved)))
         return EVMC_REVERT;
 
     const auto cost = intx::be::load<intx::uint256>(max_cost);
@@ -612,8 +613,42 @@ evmc_status_code State::approve_frame(const address& sender, const address& targ
     m_journal.emplace_back(m_approval);
     m_approval.sender_approved = true;
     if (payment)
+    {
         m_approval.payer = target;
+        m_approval.escrow = cost;
+    }
     return EVMC_SUCCESS;
+}
+
+bool State::settle_frame(const address& coinbase, const FrameSettlement& settlement)
+{
+    if (!m_approval.payer || m_approval.settled || settlement.burned > m_approval.escrow)
+        return false;
+    const auto available = m_approval.escrow - settlement.burned;
+    if (settlement.priority_fee > available ||
+        settlement.payer_refund != available - settlement.priority_fee)
+        return false;
+
+    const auto credit = [this](const address& recipient, uint256 amount) {
+        if (amount == 0)
+            return true;
+        auto& account = get_or_create(recipient).first;
+        if (account.balance > ~amount)
+            return false;
+        journal_balance_change(account);
+        account.balance += amount;
+        return true;
+    };
+    const auto start = checkpoint();
+    if (!credit(*m_approval.payer, settlement.payer_refund) ||
+        !credit(coinbase, settlement.priority_fee))
+    {
+        rollback(start);
+        return false;
+    }
+    m_journal.emplace_back(m_approval);
+    m_approval.settled = true;
+    return true;
 }
 
 void State::rollback(size_t checkpoint)

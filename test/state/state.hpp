@@ -17,6 +17,8 @@
 
 namespace evmone::state
 {
+struct FrameSettlement;
+
 /// The Ethereum State: the collection of accounts mapped by their addresses.
 class State : public FrameApprovalHost
 {
@@ -24,6 +26,8 @@ class State : public FrameApprovalHost
     {
         bool sender_approved = false;
         std::optional<address> payer;
+        intx::uint256 escrow = 0;
+        bool settled = false;
     };
     Approval m_approval;
 
@@ -85,6 +89,9 @@ public:
     [[nodiscard]] std::optional<address> payer() const noexcept { return m_approval.payer; }
     evmc_status_code approve_frame(const address& sender, const address& target, uint8_t scope,
         const evmc::uint256be& max_cost, int64_t& state_gas_left) noexcept override;
+
+    /// Consume the journaled payment once. Failed credits leave the approval intact.
+    [[nodiscard]] bool settle_frame(const address& coinbase, const FrameSettlement& settlement);
 
     State(const State&) = delete;
     State(State&&) = delete;

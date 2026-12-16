@@ -478,23 +478,72 @@ TEST(frame_budget, execution_specs)
             return intx::from_string<intx::uint256>("0x" + s);
         };
         intx::uint256 execution = 0;
-        intx::uint256 state = 0;
+        intx::uint256 state_used = 0;
         for (int i = 0; i < 3; ++i)
         {
             std::string e, s;
             ASSERT_TRUE(fixtures >> e >> s);
             execution += value(e);
-            state += value(s);
+            state_used += value(s);
         }
-        const auto settlement = budget->settle(block, execution, state, 0);
+        const auto settlement = budget->settle(block, execution, state_used, 0);
         ASSERT_TRUE(settlement);
         EXPECT_EQ(settlement->gas_used, value(used));
         EXPECT_EQ(settlement->priority_fee, value(reward));
-        EXPECT_EQ(value(before) - fees->escrow + settlement->payer_refund, value(after));
+        // Use the fixture balances and receipt charges, with explicit payment approval.
+        const auto sender = 0x1111_address;
+        TestState initial;
+        initial[sender].balance = value(before);
+        state::State world{initial};
+        int64_t gas = 0;
+        ASSERT_EQ(world.approve_frame(
+                      sender, sender, 3, intx::be::store<evmc::bytes32>(fees->escrow), gas),
+            EVMC_SUCCESS);
+        ASSERT_TRUE(world.settle_frame(block.coinbase, *settlement));
+        EXPECT_EQ(world.get(sender).balance, value(after));
+        EXPECT_EQ(world.get(block.coinbase).balance, value(reward));
+        EXPECT_FALSE(world.settle_frame(block.coinbase, *settlement));
         EXPECT_EQ(
             settlement->burned + settlement->priority_fee + settlement->payer_refund, fees->escrow);
     }
     EXPECT_EQ(count, 28u);
+}
+
+TEST(frame_budget, journal)
+{
+    const auto sender = 0x1111_address;
+    const auto payer = 0x2222_address;
+    const auto coinbase = 0x3333_address;
+    TestState initial;
+    initial[sender].nonce = 1;
+    initial[payer].balance = 100;
+    initial[coinbase].balance = ~intx::uint256{0};
+    state::State world{initial};
+    const state::FrameSettlement split{10, 10, 0, 20, 30, 14};
+    const auto start = world.checkpoint();
+    EXPECT_FALSE(world.settle_frame(coinbase, split));
+    int64_t gas = 0;
+    EXPECT_EQ(world.approve_frame(sender, payer, 3, 0x40_bytes32, gas), EVMC_REVERT);
+    EXPECT_EQ(world.approve_frame(sender, sender, 0, 0x40_bytes32, gas), EVMC_REVERT);
+    ASSERT_EQ(world.approve_frame(sender, sender, 2, 0x40_bytes32, gas), EVMC_SUCCESS);
+    ASSERT_EQ(world.approve_frame(sender, payer, 1, 0x40_bytes32, gas), EVMC_SUCCESS);
+    const auto paid = world.checkpoint();
+    auto wrong = split;
+    ++wrong.payer_refund;
+    EXPECT_FALSE(world.settle_frame(payer, wrong));
+    EXPECT_FALSE(world.settle_frame(coinbase, split));
+    EXPECT_EQ(world.get(payer).balance, 36);
+    ASSERT_TRUE(world.settle_frame(payer, split));
+    EXPECT_EQ(world.get(payer).balance, 80);
+    EXPECT_FALSE(world.settle_frame(payer, split));
+    world.rollback(paid);
+    ASSERT_TRUE(world.settle_frame(0x4444_address, split));
+    EXPECT_EQ(world.get(0x4444_address).balance, 30);
+    world.rollback(start);
+    EXPECT_TRUE(world.get(0x4444_address).nonexistent);
+    EXPECT_EQ(world.get(payer).balance, 100);
+    EXPECT_EQ(world.get(sender).nonce, 1);
+    EXPECT_FALSE(world.payer());
 }
 
 TEST(frame_budget, settlement)
