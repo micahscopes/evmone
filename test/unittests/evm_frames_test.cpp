@@ -63,3 +63,44 @@ TEST_P(evm, frame_claim_encodings)
     execute(legacy);
     EXPECT_STATUS(EVMC_UNDEFINED_INSTRUCTION);
 }
+
+TEST_P(evm, frame_wide_signing_hash)
+{
+    rev = Revision::AMSTERDAM;
+    msg.gas = 1000;
+    const auto hash = 0x3cde9d5eea3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fd_bytes32;
+    constexpr auto extension = uint64_t{0xfcc48bb28249abbe};
+
+    // Resolved leanSPHINCS claim from ethereum/EIPs#12932 at
+    // ee55b43689c992616afdf5c4f83bf369ebd63d88.
+    const auto claim = evmc::from_hex(
+        "28287738fcd7f59fb18e3bbc9fd651c118d08f24fa60061fe4e5792cf79cf3fd4b17397b1206a7a180c2"
+        "3cde9d5eea3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fdfcc48bb28249abbe")
+                           .value();
+    VerifiedClaims variable{ClaimEncoding::variable};
+    ASSERT_TRUE(variable.insert(0x81a3_address, claim));
+
+    // solc 0.8.33, optimized Yul. Copy the two lengths and key, write the overlapping
+    // TXPARAM(8) and TXPARAM(16) words at 42 and 50, then return HASCLAIM(0x81a3, 0, 82).
+    const auto code = bytecode{"602a5f80376008b0602a526010b060325260525f6181a3b45f5260205ff3"};
+    msg.input_data = claim.data();
+    msg.input_size = 42;
+    FrameContext frame{.claims = variable, .signing_hash = hash};
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    EXPECT_STATUS(EVMC_FAILURE);
+
+    frame.signing_hash_extension = extension;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(1);
+
+    frame.signing_hash_extension = extension ^ 1;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(0);
+
+    const VerifiedClaims fixed{ClaimEncoding::fixed};
+    const FrameContext invalid{.claims = fixed, .signing_hash_extension = extension};
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, {}, invalid);
+    EXPECT_STATUS(EVMC_ARGUMENT_OUT_OF_RANGE);
+}

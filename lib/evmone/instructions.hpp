@@ -1062,6 +1062,12 @@ inline Result txparam(StackTop stack, int64_t gas_left, ExecutionState& state) n
     case 0x0b:
         selector = static_cast<uint64_t>(state.state_gas.left);
         break;
+    case 0x10:
+        if (!frame.signing_hash_extension)
+            return {EVMC_FAILURE, gas_left};
+        selector =
+            (intx::be::load<uint256>(frame.signing_hash) << 64) | *frame.signing_hash_extension;
+        break;
     default:
         return {EVMC_FAILURE, gas_left};
     }

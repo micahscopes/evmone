@@ -83,6 +83,9 @@ VM::VM() noexcept
 evmc::Result execute_frame(VM& vm, VMContext& vm_ctx, evmc::Host& host, Revision rev,
     const evmc_message& msg, evmc::bytes_view code, const FrameContext& frame) noexcept
 {
+    if (frame.signing_hash_extension && frame.claims.encoding() != ClaimEncoding::variable)
+        return evmc::Result{EVMC_ARGUMENT_OUT_OF_RANGE};
+
     const auto previous = std::exchange(vm_ctx.frame, &frame);
     auto result = execute(vm, vm_ctx, host, rev, msg, code);
     vm_ctx.frame = previous;

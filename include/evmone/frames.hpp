@@ -6,6 +6,7 @@
 #include <evmone/evmone.hpp>
 #include <array>
 #include <map>
+#include <optional>
 #include <set>
 
 namespace evmone
@@ -68,6 +69,10 @@ struct FrameContext
     evmc::bytes32 signing_hash{};
     uint64_t frame_count = 0;
     uint64_t frame_index = 0;
+
+    /// The final eight bytes of the 40-byte signing hash (#12931 and #12932).
+    /// Requires variable claims. The first 32 bytes are signing_hash.
+    std::optional<uint64_t> signing_hash_extension;
 };
 
 /// Executes bytecode with frame instructions enabled for the duration of this call.
