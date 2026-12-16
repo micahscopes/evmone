@@ -15,7 +15,7 @@ using namespace evmc::literals;
 using evmc::bytes;
 using evmc::bytes_view;
 
-std::optional<intx::uint256> FrameBudget::escrow(const BlockInfo& block) const
+std::optional<FrameFees> FrameBudget::fees(const BlockInfo& block) const
 {
     using intx::uint256;
     if (blob_count != 0 && !block.blob_base_fee)
@@ -24,16 +24,17 @@ std::optional<intx::uint256> FrameBudget::escrow(const BlockInfo& block) const
     const auto required =
         intx::umul(gas, uint256{block.base_fee}) +
         intx::umul(uint256{blob_count} * GAS_PER_BLOB, block.blob_base_fee.value_or(0));
-    if (required > max_fee)
+    if (gas == 0 || required > max_fee)
         return {};
     // The tip product can exceed 256 bits even for an otherwise valid transaction.
     const auto headroom = max_fee - static_cast<uint256>(required);
-    if (intx::umul(gas, priority_fee_per_gas) >= headroom)
-        return max_fee;
-    return static_cast<uint256>(required) + gas * priority_fee_per_gas;
+    const auto tip =
+        intx::umul(gas, priority_fee_per_gas) >= headroom ? headroom : gas * priority_fee_per_gas;
+    return FrameFees{static_cast<uint256>(required) + tip, block.base_fee + tip / gas};
 }
 
-static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys)
+static std::optional<WideProofs> prepare(
+    bytes_view transaction, bool allow_keys, ClaimEncoding encoding)
 {
     if (transaction.empty() || transaction.front() != 6)
         return {};
@@ -86,17 +87,24 @@ static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys
         info.value = intx::be::store<evmc::bytes32>(value);
         auto content = rlp::encode(mode) + rlp::encode(info.flags) + rlp::encode(target) +
                        rlp::encode(limits) + rlp::encode(value);
+        auto ordinary = data.size();
         if (info.mode == FrameMode::proof)
         {
             if (++proof_count != result.frames.size() || info.flags != 0 || limits.second != 0 ||
-                value != 0 || data.size() < 2 || data[0] < 32 || data[0] > 64 || data[1] < 32 ||
-                data[1] > 64)
+                value != 0)
                 return {};
-            const auto n = 2u + data[0] + data[1];
-            if (data.size() < n)
+            ordinary = 64;
+            if (encoding == ClaimEncoding::variable)
+            {
+                if (data.size() < 2 || data[0] < 32 || data[0] > 64 || data[1] < 32 || data[1] > 64)
+                    return {};
+                ordinary = 2u + data[0] + data[1];
+            }
+            if (data.size() < ordinary)
                 return {};
             info.proof_data_size = data.size();
-            content += rlp::encode_tuple(bytes_view{data}.substr(0, n), data.size() - n);
+            content +=
+                rlp::encode_tuple(bytes_view{data}.substr(0, ordinary), data.size() - ordinary);
         }
         else
         {
@@ -104,7 +112,6 @@ static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys
             content += rlp::encode(data);
         }
         // Witness bytes always cost four tokens, including zero bytes.
-        const auto ordinary = info.mode == FrameMode::proof ? 2u + data[0] + data[1] : data.size();
         const auto zeros = std::ranges::count(bytes_view{data}.substr(0, ordinary), uint8_t{0});
         budget.execution_limit +=
             intx::uint256{475} + limits.first +
@@ -116,6 +123,8 @@ static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys
     }
     if (proof_count == result.frames.size())
         return {};
+    if (encoding == ClaimEncoding::fixed)
+        return result;
     auto payload = rlp::encode(chain) + rlp::encode(keys) + rlp::encode(result.nonce) +
                    rlp::encode(bytes_view{result.sender.bytes, 20}) +
                    rlp::internal::wrap_list(committed);
@@ -128,16 +137,23 @@ static std::optional<WideProofs> prepare(bytes_view transaction, bool allow_keys
     return result;
 }
 
+std::optional<FrameBudget> frame_budget(bytes_view transaction, ClaimEncoding encoding)
+{
+    if (const auto prepared = prepare(transaction, false, encoding))
+        return prepared->budget;
+    return {};
+}
+
 std::optional<std::array<uint8_t, 40>> wide_signing_hash(bytes_view transaction)
 {
-    if (const auto prepared = prepare(transaction, true))
+    if (const auto prepared = prepare(transaction, true, ClaimEncoding::variable))
         return prepared->digest;
     return {};
 }
 
 std::optional<WideProofs> resolve_wide_proofs(bytes_view transaction, const VerifySphincs& verify)
 {
-    auto prepared = prepare(transaction, false);
+    auto prepared = prepare(transaction, false, ClaimEncoding::variable);
     if (!prepared)
         return {};
     auto& result = *prepared;

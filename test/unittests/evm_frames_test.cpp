@@ -439,26 +439,51 @@ TEST_P(evm, frame_sphincs)
     EXPECT_EQ(invalid, 27u);
 }
 
+TEST(frame_budget, tip_products)
+{
+    const auto path = std::getenv("EVMONE_FEE_VECTORS");
+    if (path == nullptr)
+        GTEST_SKIP() << "Set EVMONE_FEE_VECTORS to the hevm frame-fee-vectors output";
+    std::ifstream fixtures{path};
+    std::string raw, base, cost, price;
+    size_t count = 0;
+    while (fixtures >> raw >> base >> cost >> price)
+    {
+        const auto tx = evmc::from_hex(raw).value();
+        const auto budget = state::frame_budget(tx, ClaimEncoding::fixed);
+        ASSERT_TRUE(budget);
+        EXPECT_FALSE(state::frame_budget(tx, ClaimEncoding::variable));
+        state::BlockInfo block{};
+        block.base_fee = std::stoull(base, nullptr, 16);
+        const auto fees = budget->fees(block);
+        ASSERT_TRUE(fees);
+        EXPECT_EQ(fees->escrow, intx::from_string<intx::uint256>("0x" + cost));
+        EXPECT_EQ(fees->gas_price, intx::from_string<intx::uint256>("0x" + price));
+        ++count;
+    }
+    EXPECT_EQ(count, 3u);
+}
+
 TEST(frame_budget, escrow)
 {
     using intx::uint256;
     state::BlockInfo block{};
     block.base_fee = 2;
     state::FrameBudget budget{100, 90, 5, 1000, 3, 0};
-    EXPECT_EQ(budget.escrow(block), uint256{525});
+    EXPECT_EQ(budget.fees(block).value().escrow, uint256{525});
     budget.priority_fee_per_gas = ~uint256{0};
-    EXPECT_EQ(budget.escrow(block), uint256{1000});
+    EXPECT_EQ(budget.fees(block).value().escrow, uint256{1000});
     budget.max_fee = 209;
-    EXPECT_FALSE(budget.escrow(block));
+    EXPECT_FALSE(budget.fees(block));
     budget.max_fee = 210;
-    EXPECT_EQ(budget.escrow(block), uint256{210});
+    EXPECT_EQ(budget.fees(block).value().escrow, uint256{210});
     budget.blob_count = 1;
-    EXPECT_FALSE(budget.escrow(block));
+    EXPECT_FALSE(budget.fees(block));
     block.blob_base_fee = 1;
-    EXPECT_FALSE(budget.escrow(block));
+    EXPECT_FALSE(budget.fees(block));
     budget.max_fee = 1000000;
     budget.priority_fee_per_gas = 0;
-    EXPECT_EQ(budget.escrow(block), uint256{131282});
+    EXPECT_EQ(budget.fees(block).value().escrow, uint256{131282});
 }
 
 TEST(frame_signing, wide_vectors)
@@ -551,7 +576,7 @@ TEST_P(evm, frame_mixed)
     state::Transaction tx{};
     tx.sender = sender;
     state::Host real_host{rev, vm, *vm_ctx, world, block, hashes, tx};
-    const auto escrow = resolved->budget.escrow(block);
+    const auto escrow = resolved->budget.fees(block).value().escrow;
     ASSERT_EQ(escrow, uint256{(12000 + 64 * 0x1bb9) * 1000000000ULL});
     const FrameContext frame{.claims = resolved->claims,
         .sender = sender,
@@ -561,7 +586,7 @@ TEST_P(evm, frame_mixed)
         .frame_index = 2,
         .signing_hash_extension = intx::be::load<uint64_t>(std::span{resolved->digest}.last<8>()),
         .approval_host = &world,
-        .max_cost = intx::be::store<bytes32>(*escrow)};
+        .max_cost = intx::be::store<bytes32>(escrow)};
     msg = {};
     msg.gas = 60000;
     msg.recipient = sender;
@@ -570,5 +595,5 @@ TEST_P(evm, frame_mixed)
     EXPECT_STATUS(EVMC_SUCCESS);
     EXPECT_EQ(world.payer(), sender);
     EXPECT_EQ(world.get(sender).nonce, resolved->nonce + 1);
-    EXPECT_EQ(world.get(sender).balance, uint256{1000000000000000000ULL} - *escrow);
+    EXPECT_EQ(world.get(sender).balance, uint256{1000000000000000000ULL} - escrow);
 }

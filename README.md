@@ -130,12 +130,13 @@ frame scheduling and fee settlement remain
 the host's responsibility.
 
 The optional unit tests use the same files as the hevm concrete tests.
-Generate them with `tools/frame-sphincs-vectors`, `tools/frame-mixed-vector` and
-`tools/frame-wide-vectors` from the hevm frame branch. The 18 signing cases
+Generate them with `tools/frame-sphincs-vectors`, `tools/frame-mixed-vector`,
+`tools/frame-wide-vectors` and `tools/frame-fee-vectors` from the hevm frame branch. The 18 signing cases
 include keyed and unkeyed digests. The host does not enforce keyed nonces.
 
 ```sh
 export EVMONE_SPHINCS_VECTORS="$PWD/sphincs.txt"
+export EVMONE_FEE_VECTORS="$PWD/fee.txt"
 export EVMONE_WIDE_VECTORS="$PWD/wide.txt"
 export EVMONE_MIXED_VECTOR="$PWD/mixed.txt"
 build/bin/evmone-unittests --gtest_filter='*frame_mixed*:*frame_sphincs*:frame_signing.*:frame_budget.*'

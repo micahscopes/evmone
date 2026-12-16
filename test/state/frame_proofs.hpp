@@ -11,6 +11,12 @@ namespace evmone::state
 {
 struct BlockInfo;
 
+struct FrameFees
+{
+    intx::uint256 escrow;
+    intx::uint256 gas_price;
+};
+
 struct FrameBudget
 {
     intx::uint256 execution_limit;
@@ -21,8 +27,12 @@ struct FrameBudget
     size_t blob_count = 0;
 
     /// Return the maximum payment for the block or no value if the cap is insufficient.
-    [[nodiscard]] std::optional<intx::uint256> escrow(const BlockInfo& block) const;
+    [[nodiscard]] std::optional<FrameFees> fees(const BlockInfo& block) const;
 };
+
+/// Decode an unkeyed envelope and apply the selected claim pricing rules.
+[[nodiscard]] std::optional<FrameBudget> frame_budget(
+    evmc::bytes_view transaction, ClaimEncoding encoding);
 
 struct WideProofs
 {
