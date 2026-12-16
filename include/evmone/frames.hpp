@@ -4,6 +4,7 @@
 
 #include <evmc/evmc.hpp>
 #include <evmone/evmone.hpp>
+#include <algorithm>
 #include <array>
 #include <map>
 #include <optional>
@@ -44,6 +45,9 @@ public:
         {
             if (claim.size() < 66 || claim.size() > 130 || claim[0] < 32 || claim[0] > 64 ||
                 claim[1] < 32 || claim[1] > 64 || claim.size() != 2u + claim[0] + claim[1])
+                return false;
+            const auto key = claim.substr(2, claim[0]);
+            if (std::ranges::all_of(key, [](uint8_t b) { return b == 0; }))
                 return false;
         }
         m_claims[verifier].emplace(claim);

@@ -34,6 +34,9 @@ TEST_P(evm, frame_claim_encodings)
     VerifiedClaims variable{ClaimEncoding::variable};
     EXPECT_FALSE(variable.insert(verifier, claim));
     claim.insert(0, {32, 32});
+    auto zero_key = claim;
+    zero_key[33] = 0;  // The nonzero message must not count toward the key.
+    EXPECT_FALSE(variable.insert(verifier, zero_key));
     ASSERT_TRUE(variable.insert(verifier, claim));
     const FrameContext variable_frame{
         .claims = variable, .signing_hash = signing_hash, .frames = frames};
