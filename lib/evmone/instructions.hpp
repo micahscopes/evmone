@@ -7,6 +7,7 @@
 #include "execution_state.hpp"
 #include "instructions_traits.hpp"
 #include "instructions_xmacro.hpp"
+#include <evmone/frames.hpp>
 #include <evmone_precompiles/keccak.hpp>
 
 namespace evmone
@@ -1020,6 +1021,85 @@ inline code_iterator exchange(StackTop stack, ExecutionState& state, code_iterat
 
     fast_swap(stack[n], stack[m]);
     return pos + 2;
+}
+
+inline Result txparam(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+{
+    const auto& frame = *state.frame;
+    auto& selector = stack.top();
+    if (selector > 0xff)
+        return {EVMC_FAILURE, gas_left};
+
+    switch (static_cast<uint8_t>(selector))
+    {
+    case 0x00:
+        selector = 0x06;
+        break;
+    case 0x01:
+        selector = intx::be::load<uint256>(frame.nonce);
+        break;
+    case 0x02:
+        selector = intx::be::load<uint256>(frame.sender);
+        break;
+    case 0x03:
+        selector = intx::be::load<uint256>(frame.max_priority_fee_per_gas);
+        break;
+    case 0x04:
+        selector = intx::be::load<uint256>(frame.max_fee);
+        break;
+    case 0x07:
+        selector = frame.blob_count;
+        break;
+    case 0x08:
+        selector = intx::be::load<uint256>(frame.signing_hash);
+        break;
+    case 0x09:
+        selector = frame.frame_count;
+        break;
+    case 0x0a:
+        selector = frame.frame_index;
+        break;
+    case 0x0b:
+        selector = static_cast<uint64_t>(state.state_gas.left);
+        break;
+    default:
+        return {EVMC_FAILURE, gas_left};
+    }
+    return {EVMC_SUCCESS, gas_left};
+}
+
+inline Result hasclaim(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+{
+    const auto verifier = stack.pop();
+    const auto key_or_offset = stack.pop();
+    auto& msg_or_length = stack.top();
+    const auto& claims = state.frame->claims;
+    const auto address = intx::be::trunc<evmc::address>(verifier);
+    const auto verifier_fits = (verifier >> 160) == 0;
+
+    if (claims.encoding() == ClaimEncoding::fixed)
+    {
+        uint8_t claim[64];
+        intx::be::unsafe::store(claim, key_or_offset);
+        intx::be::unsafe::store(claim + 32, msg_or_length);
+        msg_or_length = uint64_t{verifier_fits && claims.contains(address, {claim, sizeof(claim)})};
+    }
+    else if (msg_or_length < 66 || msg_or_length > 130)
+    {
+        msg_or_length = 0;
+    }
+    else
+    {
+        const auto length = static_cast<size_t>(msg_or_length);
+        gas_left -= 3 * num_words(length);
+        if (gas_left < 0 || !check_memory(gas_left, state.memory, key_or_offset, length))
+            return {EVMC_OUT_OF_GAS, gas_left};
+
+        const auto offset = static_cast<size_t>(key_or_offset);
+        msg_or_length =
+            uint64_t{verifier_fits && claims.contains(address, {&state.memory[offset], length})};
+    }
+    return {EVMC_SUCCESS, gas_left};
 }
 
 inline Result mcopy(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept

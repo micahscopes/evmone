@@ -4,6 +4,7 @@
 
 #include "advanced_execution.hpp"
 #include "advanced_analysis.hpp"
+#include "baseline.hpp"
 #include "vm_context.hpp"
 
 namespace evmone::advanced
@@ -23,10 +24,13 @@ evmc_result execute(VMContext& vm_ctx, const evmc_host_interface& host, evmc_hos
     return make_execution_result(base, state.gas_left);
 }
 
-evmc_result execute(evmc_vm* /*unused*/, VMContext& vm_ctx, const evmc_host_interface* host,
+evmc_result execute(evmc_vm* vm, VMContext& vm_ctx, const evmc_host_interface* host,
     evmc_host_context* ctx, Revision rev, const evmc_message* msg, const uint8_t* code,
     size_t code_size) noexcept
 {
+    if (vm_ctx.frame != nullptr)
+        return baseline::execute(vm, vm_ctx, host, ctx, rev, msg, code, code_size);
+
     const bytes_view container{code, code_size};
     const auto analysis = analyze(rev, container);
     return execute(vm_ctx, *host, ctx, rev, *msg, container, analysis);

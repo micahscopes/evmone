@@ -17,6 +17,8 @@ class VMContext
     void create_execution_states(size_t depth) noexcept;
 
 public:
+    const FrameContext* frame = nullptr;
+
     /// The output of the last precompile call, which the host keeps until its next call.
     bytes precompile_output;
 

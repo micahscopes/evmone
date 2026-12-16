@@ -16,6 +16,7 @@
 
 namespace evmone
 {
+struct FrameContext;
 using evmc::bytes;
 using evmc::bytes_view;
 using intx::uint256;
@@ -156,6 +157,7 @@ public:
     Memory memory;
     const evmc_message* msg = nullptr;
     evmc::HostContext host;
+    const FrameContext* frame = nullptr;
     Revision rev = {};
     evmc_status_code status = EVMC_SUCCESS;
     bytes return_data;

@@ -276,8 +276,9 @@ evmc_result execute(VM& vm, VMContext& vm_ctx, const evmc_host_interface& host,
     state.reset(msg, rev, host, ctx, code);
 
     state.jumpdest_bitset = analysis.jumpdest_bitset();
+    state.frame = vm_ctx.frame;
 
-    const auto& cost_table = get_baseline_cost_table(state.rev);
+    const auto& cost_table = get_baseline_cost_table(state.rev, state.frame != nullptr);
 
     auto* tracer = vm.get_tracer();
     if (INTX_UNLIKELY(tracer != nullptr))

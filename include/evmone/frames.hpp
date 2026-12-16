@@ -1,0 +1,77 @@
+// evmone: Fast Ethereum Virtual Machine implementation
+// SPDX-License-Identifier: Apache-2.0
+#pragma once
+
+#include <evmc/evmc.hpp>
+#include <evmone/evmone.hpp>
+#include <array>
+#include <map>
+#include <set>
+
+namespace evmone
+{
+/// Claim operand encodings for EIP-8141 and its variable-claim draft (#12930).
+enum class ClaimEncoding
+{
+    fixed,
+    variable,
+};
+
+/// A host-populated index of resolved claims from successfully verified proof frames.
+class VerifiedClaims
+{
+    using Claim = evmc::bytes;
+    ClaimEncoding m_encoding;
+    std::map<evmc::address, std::set<Claim, std::less<>>> m_claims;
+
+public:
+    explicit VerifiedClaims(ClaimEncoding encoding) noexcept : m_encoding{encoding} {}
+
+    [[nodiscard]] ClaimEncoding encoding() const noexcept { return m_encoding; }
+
+    /// Record a resolved claim. Returns false for an invalid claim encoding.
+    /// The caller must verify the proof before adding its claim.
+    [[nodiscard]] bool insert(const evmc::address& verifier, evmc::bytes_view claim)
+    {
+        if (m_encoding == ClaimEncoding::fixed)
+        {
+            if (claim.size() != 64)
+                return false;
+        }
+        else
+        {
+            if (claim.size() < 66 || claim.size() > 130 || claim[0] < 32 || claim[0] > 64 ||
+                claim[1] < 32 || claim[1] > 64 || claim.size() != 2u + claim[0] + claim[1])
+                return false;
+        }
+        m_claims[verifier].emplace(claim);
+        return true;
+    }
+
+    [[nodiscard]] bool contains(
+        const evmc::address& verifier, evmc::bytes_view claim) const noexcept
+    {
+        const auto it = m_claims.find(verifier);
+        return it != m_claims.end() && it->second.contains(claim);
+    }
+};
+
+/// Transaction data supplied by the host for one frame and visible to its nested calls.
+struct FrameContext
+{
+    const VerifiedClaims& claims;
+    evmc::bytes32 nonce{};
+    evmc::address sender{};
+    evmc::bytes32 max_priority_fee_per_gas{};
+    evmc::bytes32 max_fee{};
+    uint64_t blob_count = 0;
+    evmc::bytes32 signing_hash{};
+    uint64_t frame_count = 0;
+    uint64_t frame_index = 0;
+};
+
+/// Executes bytecode with frame instructions enabled for the duration of this call.
+/// Nested calls using vm_ctx inherit frame. The caller retains ownership of frame and its claims.
+EVMONE_EXPORT evmc::Result execute_frame(VM& vm, VMContext& vm_ctx, evmc::Host& host, Revision rev,
+    const evmc_message& msg, evmc::bytes_view code, const FrameContext& frame) noexcept;
+}  // namespace evmone

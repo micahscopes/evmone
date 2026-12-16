@@ -8,7 +8,9 @@
 #include "vm.hpp"
 #include "advanced_execution.hpp"
 #include "baseline.hpp"
+#include "vm_context.hpp"
 #include <evmone/evmone.h>
+#include <evmone/frames.hpp>
 #include <cassert>
 #include <iostream>
 
@@ -77,6 +79,15 @@ VM::VM() noexcept
         evmone::set_option,
     }
 {}
+
+evmc::Result execute_frame(VM& vm, VMContext& vm_ctx, evmc::Host& host, Revision rev,
+    const evmc_message& msg, evmc::bytes_view code, const FrameContext& frame) noexcept
+{
+    const auto previous = std::exchange(vm_ctx.frame, &frame);
+    auto result = execute(vm, vm_ctx, host, rev, msg, code);
+    vm_ctx.frame = previous;
+    return result;
+}
 
 VMPtr create_vm() noexcept
 {

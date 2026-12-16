@@ -10,5 +10,5 @@ namespace evmone::baseline
 {
 using CostTable = std::array<int16_t, 256>;
 
-const CostTable& get_baseline_cost_table(Revision rev) noexcept;
+const CostTable& get_baseline_cost_table(Revision rev, bool frames = false) noexcept;
 }  // namespace evmone::baseline

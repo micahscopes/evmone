@@ -25,6 +25,7 @@ target_sources(
     evm_eip7516_blobbasefee_test.cpp
     evm_eip7843_slotnum_test.cpp
     evm_eip7939_clz_test.cpp
+    evm_frames_test.cpp
     evm_eip8024_swapn_dupn_exchange_test.cpp
     evm_memory_test.cpp
     evm_state_test.cpp

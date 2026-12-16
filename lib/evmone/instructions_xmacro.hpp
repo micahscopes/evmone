@@ -219,11 +219,11 @@
     ON_OPCODE_UNDEFINED(0xae)                               \
     ON_OPCODE_UNDEFINED(0xaf)                               \
                                                             \
-    ON_OPCODE_UNDEFINED(0xb0)                               \
+    ON_OPCODE_IDENTIFIER(OP_TXPARAM, txparam)               \
     ON_OPCODE_UNDEFINED(0xb1)                               \
     ON_OPCODE_UNDEFINED(0xb2)                               \
     ON_OPCODE_UNDEFINED(0xb3)                               \
-    ON_OPCODE_UNDEFINED(0xb4)                               \
+    ON_OPCODE_IDENTIFIER(OP_HASCLAIM, hasclaim)             \
     ON_OPCODE_UNDEFINED(0xb5)                               \
     ON_OPCODE_UNDEFINED(0xb6)                               \
     ON_OPCODE_UNDEFINED(0xb7)                               \
