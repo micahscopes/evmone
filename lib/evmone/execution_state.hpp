@@ -174,9 +174,7 @@ public:
     /// EIP-8141 prohibits paying a state charge from the execution budget.
     [[nodiscard]] bool charge_state_gas(int64_t& gas_left, int64_t cost) noexcept
     {
-        if (frame != nullptr && state_gas.left < cost)
-            return false;
-        return state_gas.charge(gas_left, cost);
+        return state_gas.charge(gas_left, cost, frame == nullptr);
     }
 
     /// Stack space allocation.

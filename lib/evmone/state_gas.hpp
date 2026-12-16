@@ -15,7 +15,8 @@ namespace evmone
 struct StateGas : evmc::StateGas
 {
     /// Charges `cost`, first from `left`, then from `gas_left` (recorded in `spilled`).
-    [[nodiscard]] bool charge(int64_t& gas_left, int64_t cost) noexcept
+    /// Frame transactions keep the two budgets separate, including at code deposit.
+    [[nodiscard]] bool charge(int64_t& gas_left, int64_t cost, bool allow_spill = true) noexcept
     {
         assert(cost >= 0);  // 0 charge happens in code deployment.
         assert(gas_left >= 0);
@@ -25,7 +26,7 @@ struct StateGas : evmc::StateGas
             return true;
         }
         const auto spill = cost - left;
-        if (gas_left < spill)
+        if (!allow_spill || gas_left < spill)
             return false;
         gas_left -= spill;
         spilled += spill;

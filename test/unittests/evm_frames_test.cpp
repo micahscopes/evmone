@@ -249,6 +249,47 @@ TEST_P(evm, frame_compiled_claim_queries)
     EXPECT_OUTPUT_INT(0);
 }
 
+TEST_P(evm, frame_create_deposit)
+{
+    rev = Revision::AMSTERDAM;
+    const auto sender = 0x1111_address;
+    const auto code = bytecode{"6360015ff35f526004601c5ff0155f5260205ff3"};
+    const auto run = [&](bool framed, int64_t budget) {
+        TestState initial;
+        initial[sender].nonce = 1;
+        state::State world{initial};
+        state::BlockInfo block{};
+        TestBlockHashes hashes;
+        state::Transaction tx{};
+        tx.sender = sender;
+        state::Host real_host{rev, vm, *vm_ctx, world, block, hashes, tx};
+        const std::array frames{FrameInfo{.target = sender}};
+        const VerifiedClaims claims{ClaimEncoding::fixed};
+        const FrameContext frame{.claims = claims, .sender = sender, .frames = frames};
+        msg = {};
+        msg.recipient = sender;
+        msg.code_address = sender;
+        msg.gas = 1000000;
+        msg.state_gas = budget;
+        result = framed ? execute_frame(vm, *vm_ctx, real_host, rev, msg, code, frame) :
+                          evmone::execute(vm, *vm_ctx, real_host, rev, msg, code);
+    };
+    // CREATE returns a one-byte runtime. Report whether the child failed.
+    constexpr auto exact = NEW_ACCOUNT_STATE_GAS + COST_PER_STATE_BYTE;
+    run(true, exact - 1);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(1);
+    EXPECT_EQ(result.state_gas.left, exact - 1);
+    run(true, exact);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(0);
+    EXPECT_EQ(result.state_gas.left, 0);
+    run(false, exact - 1);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(0);
+    EXPECT_EQ(result.state_gas.spilled, 1);
+}
+
 TEST_P(evm, frame_state_budget)
 {
     rev = Revision::AMSTERDAM;
