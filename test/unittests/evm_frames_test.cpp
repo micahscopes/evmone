@@ -162,15 +162,23 @@ TEST_P(evm, frame_data_and_receipts)
     EXPECT_STATUS(EVMC_FAILURE);
 }
 
-TEST_P(evm, frame_sonatina_claim_query)
+TEST_P(evm, frame_compiled_claim_queries)
 {
     rev = Revision::AMSTERDAM;
     const std::array frames{FrameInfo{}};
     msg.gas = 1000;
     // Sonatina fae1e95a, variable_claim_query.sntn at -O2. The verifier word precedes the claim.
-    const auto code = bytecode{
+    const auto sonatina = bytecode{
         "60606040523660208110156015575f5f5260205ff35b6020900380602060603760605f35b45f52"
         "60205ff3"};
+    // FEVM native/conformance/claims, Classic and Core Solidity fallback runtimes.
+    const auto classic = bytecode{
+        "608060405260203610156010575f5ffd5b36601f190160828111156021575f5ffd5b6082602060"
+        "80378060805f35b45f5260205ff3"};
+    const auto core_query = bytecode{
+        "60a060405261012060405261012060405260405160a0810180821115603257634e487b7160e01b"
+        "5f52604160045260245ffd5b60405260203610156042575b5f5ffd5b6020360360828111603e57"
+        "80602083375f35919091b45f5260205ff3"};
     // Both resolved claims from the mixed-signature fixture (ethereum/EIPs#12932).
     const auto first = evmc::from_hex(
         "20200000000000000000000000007e5f4552091a69125d5dfcb7b8c2659029395bdf3cde9d5eea"
@@ -186,7 +194,7 @@ TEST_P(evm, frame_sonatina_claim_query)
     ASSERT_TRUE(claims.insert(0x81a3_address, second));
     const FrameContext frame{.claims = claims, .frames = frames};
 
-    const auto check = [&](uint8_t id, const bytes& claim) {
+    const auto check = [&](const bytecode& code, uint8_t id, const bytes& claim) {
         bytes input(32, 0);
         input[30] = 0x81;
         input[31] = id;
@@ -208,8 +216,11 @@ TEST_P(evm, frame_sonatina_claim_query)
         EXPECT_STATUS(EVMC_SUCCESS);
         EXPECT_OUTPUT_INT(0);
     };
-    check(0xa1, first);
-    check(0xa3, second);
+    for (const auto* code : {&sonatina, &classic, &core_query})
+    {
+        check(*code, 0xa1, first);
+        check(*code, 0xa3, second);
+    }
 
     // Fe MixedClaim.run() reconstructs the first claim using TXPARAM(8).
     const auto account = bytecode{
