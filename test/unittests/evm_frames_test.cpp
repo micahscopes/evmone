@@ -93,10 +93,19 @@ TEST_P(evm, frame_wide_signing_hash)
     EXPECT_STATUS(EVMC_FAILURE);
 
     frame.signing_hash_extension = extension;
+    // 44 for stack operations and stores, 9 for copying, 9 for memory growth,
+    // 4 for the two selectors and 12 for the 82-byte lookup.
+    msg.gas = 78;
     result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
     EXPECT_STATUS(EVMC_SUCCESS);
     EXPECT_OUTPUT_INT(1);
+    EXPECT_EQ(result.gas_left, 0);
 
+    msg.gas = 77;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    EXPECT_STATUS(EVMC_OUT_OF_GAS);
+
+    msg.gas = 78;
     frame.signing_hash_extension = extension ^ 1;
     result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
     EXPECT_STATUS(EVMC_SUCCESS);
@@ -147,4 +156,54 @@ TEST_P(evm, frame_data_and_receipts)
     EXPECT_STATUS(EVMC_FAILURE);
     run(push(intx::uint256{1} << 64) + bytecode{0} + OP_FRAMEDATALOAD);
     EXPECT_STATUS(EVMC_FAILURE);
+}
+
+TEST_P(evm, frame_sonatina_claim_query)
+{
+    rev = Revision::AMSTERDAM;
+    const std::array frames{FrameInfo{}};
+    msg.gas = 1000;
+    // Sonatina fae1e95a, variable_claim_query.sntn at -O2. The verifier word precedes the claim.
+    const auto code = bytecode{
+        "60606040523660208110156015575f5f5260205ff35b6020900380602060603760605f35b45f52"
+        "60205ff3"};
+    // Both resolved claims from the mixed-signature fixture (ethereum/EIPs#12932).
+    const auto first = evmc::from_hex(
+        "20200000000000000000000000007e5f4552091a69125d5dfcb7b8c2659029395bdf3cde9d5eea"
+        "3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fd")
+                           .value();
+    const auto second = evmc::from_hex(
+        "28287738fcd7f59fb18e3bbc9fd651c118d08f24fa60061fe4e5792cf79cf3fd4b17397b1206a7"
+        "a180c23cde9d5eea3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fdfcc48bb2"
+        "8249abbe")
+                            .value();
+    VerifiedClaims claims{ClaimEncoding::variable};
+    ASSERT_TRUE(claims.insert(0x81a1_address, first));
+    ASSERT_TRUE(claims.insert(0x81a3_address, second));
+    const FrameContext frame{.claims = claims, .frames = frames};
+
+    const auto check = [&](uint8_t id, const bytes& claim) {
+        bytes input(32, 0);
+        input[30] = 0x81;
+        input[31] = id;
+        input.append(claim);
+        msg.input_data = input.data();
+        msg.input_size = input.size();
+        result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+        EXPECT_STATUS(EVMC_SUCCESS);
+        EXPECT_OUTPUT_INT(1);
+
+        input.back() ^= 1;
+        result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+        EXPECT_STATUS(EVMC_SUCCESS);
+        EXPECT_OUTPUT_INT(0);
+
+        input.back() ^= 1;
+        input[11] = 1;  // A verifier word with bit 160 set must not alias the address.
+        result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+        EXPECT_STATUS(EVMC_SUCCESS);
+        EXPECT_OUTPUT_INT(0);
+    };
+    check(0xa1, first);
+    check(0xa3, second);
 }
