@@ -492,32 +492,27 @@ inline void callvalue(StackTop stack, ExecutionState& state) noexcept
     stack.push(intx::be::load<uint256>(state.msg->value));
 }
 
-inline void calldataload(StackTop stack, ExecutionState& state) noexcept
+inline uint256 load_padded_word(bytes_view input, const uint256& index256) noexcept
 {
-    auto& index256 = stack.top();
     const auto index = index256[0];
     const auto high = index256[3] | index256[2] | index256[1];
-    const auto input_size = state.msg->input_size;
 
-    if (high != 0 || index >= input_size) [[unlikely]]
-    {
-        index256 = 0;
-    }
-    else if (input_size - index >= 32) [[likely]]
-    {
-        // The whole word is in the input.
-        index256 = intx::be::unsafe::load<uint256>(&state.msg->input_data[index]);
-    }
-    else
-    {
-        // The input ends inside the word: the rest of it is zeros.
-        // TODO: If we can cheaply add or guarantee padding after the input,
-        // the tail can be loaded as a full word and masked.
-        const auto begin = static_cast<size_t>(index);
-        uint8_t data[32] = {};
-        std::memcpy(data, &state.msg->input_data[begin], input_size - begin);
-        index256 = intx::be::load<uint256>(data);
-    }
+    if (high != 0 || index >= input.size()) [[unlikely]]
+        return 0;
+    if (input.size() - index >= 32) [[likely]]
+        return intx::be::unsafe::load<uint256>(&input[static_cast<size_t>(index)]);
+
+    // The input ends inside the word: the rest of it is zeros.
+    const auto begin = static_cast<size_t>(index);
+    uint8_t data[32] = {};
+    std::memcpy(data, &input[begin], input.size() - begin);
+    return intx::be::load<uint256>(data);
+}
+
+inline void calldataload(StackTop stack, ExecutionState& state) noexcept
+{
+    auto& index = stack.top();
+    index = load_padded_word({state.msg->input_data, state.msg->input_size}, index);
 }
 
 inline void calldatasize(StackTop stack, ExecutionState& state) noexcept
@@ -525,33 +520,35 @@ inline void calldatasize(StackTop stack, ExecutionState& state) noexcept
     stack.push(state.msg->input_size);
 }
 
-inline Result calldatacopy(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+inline Result copy_padded_bytes(int64_t gas_left, Memory& memory, bytes_view input,
+    const uint256& mem_index, const uint256& input_index, const uint256& size) noexcept
 {
-    const auto& mem_index = stack.pop();
-    const auto& input_index = stack.pop();
-    const auto& size = stack.pop();
-
-    if (!check_memory(gas_left, state.memory, mem_index, size))
+    if (!check_memory(gas_left, memory, mem_index, size))
         return {EVMC_OUT_OF_GAS, gas_left};
 
     const auto dst = static_cast<size_t>(mem_index);
-    const auto src = state.msg->input_size < input_index ? state.msg->input_size :
-                                                           static_cast<size_t>(input_index);
+    const auto src = input.size() < input_index ? input.size() : static_cast<size_t>(input_index);
     const auto s = static_cast<size_t>(size);
-    const auto copy_size = std::min(s, state.msg->input_size - src);
+    const auto copy_size = std::min(s, input.size() - src);
 
     if (const auto cost = copy_cost(s); (gas_left -= cost) < 0)
         return {EVMC_OUT_OF_GAS, gas_left};
 
     if (copy_size > 0)
-        std::memcpy(&state.memory[dst], &state.msg->input_data[src], copy_size);
+        std::memcpy(&memory[dst], &input[src], copy_size);
 
     if (s - copy_size > 0)
-        std::memset(&state.memory[dst + copy_size], 0, s - copy_size);
+        std::memset(&memory[dst + copy_size], 0, s - copy_size);
 
     return {EVMC_SUCCESS, gas_left};
 }
 
+
+inline Result calldatacopy(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+{
+    return copy_padded_bytes(gas_left, state.memory, {state.msg->input_data, state.msg->input_size},
+        stack[0], stack[1], stack[2]);
+}
 inline void codesize(StackTop stack, ExecutionState& state) noexcept
 {
     stack.push(state.code.size());
@@ -1054,7 +1051,7 @@ inline Result txparam(StackTop stack, int64_t gas_left, ExecutionState& state) n
         selector = intx::be::load<uint256>(frame.signing_hash);
         break;
     case 0x09:
-        selector = frame.frame_count;
+        selector = frame.frames.size();
         break;
     case 0x0a:
         selector = frame.frame_index;
@@ -1070,6 +1067,87 @@ inline Result txparam(StackTop stack, int64_t gas_left, ExecutionState& state) n
         break;
     default:
         return {EVMC_FAILURE, gas_left};
+    }
+    return {EVMC_SUCCESS, gas_left};
+}
+
+inline Result framedataload(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+{
+    const auto offset = stack.pop();
+    auto& index = stack.top();
+    const auto frames = state.frame->frames;
+    if (index >= frames.size())
+        return {EVMC_FAILURE, gas_left};
+    const auto& frame = frames[static_cast<size_t>(index)];
+    if (frame.mode == FrameMode::proof)
+        return {EVMC_FAILURE, gas_left};
+
+    index = load_padded_word(frame.data, offset);
+    return {EVMC_SUCCESS, gas_left};
+}
+
+inline Result framedatacopy(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+{
+    const auto& index = stack[3];
+    const auto frames = state.frame->frames;
+    if (index >= frames.size())
+        return {EVMC_FAILURE, gas_left};
+    const auto& frame = frames[static_cast<size_t>(index)];
+    if (frame.mode == FrameMode::proof)
+        return {EVMC_FAILURE, gas_left};
+
+    return copy_padded_bytes(gas_left, state.memory, frame.data, stack[0], stack[1], stack[2]);
+}
+
+inline Result frameparam(StackTop stack, int64_t gas_left, ExecutionState& state) noexcept
+{
+    const auto index = stack.pop();
+    auto& selector = stack.top();
+    const auto& context = *state.frame;
+    if (index >= context.frames.size() || selector > 0x0b)
+        return {EVMC_FAILURE, gas_left};
+
+    const auto& frame = context.frames[static_cast<size_t>(index)];
+    switch (static_cast<uint8_t>(selector))
+    {
+    case 0x00:
+        selector = intx::be::load<uint256>(frame.target);
+        break;
+    case 0x01:
+        selector = frame.execution_gas_limit;
+        break;
+    case 0x02:
+        selector = std::to_underlying(frame.mode);
+        break;
+    case 0x03:
+        selector = frame.flags;
+        break;
+    case 0x04:
+        selector = frame.mode == FrameMode::proof ? frame.proof_data_size : frame.data.size();
+        break;
+    case 0x06:
+        selector = frame.flags & 0x03u;
+        break;
+    case 0x07:
+        selector = (frame.flags >> 2) & 0x01u;
+        break;
+    case 0x08:
+        selector = intx::be::load<uint256>(frame.value);
+        break;
+    case 0x09:
+        selector = frame.state_gas_limit;
+        break;
+    default:
+        // The remaining fields are available only after the frame has completed.
+        if (index >= context.frame_index || !frame.receipt)
+            return {EVMC_FAILURE, gas_left};
+        if (selector == 0x05)
+            selector = frame.receipt->status;
+        else if (selector == 0x0a)
+            selector = frame.receipt->execution_gas_used;
+        else
+            selector = frame.receipt->state_gas_used;
+        break;
     }
     return {EVMC_SUCCESS, gas_left};
 }

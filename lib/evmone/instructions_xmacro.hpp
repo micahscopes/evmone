@@ -220,9 +220,9 @@
     ON_OPCODE_UNDEFINED(0xaf)                               \
                                                             \
     ON_OPCODE_IDENTIFIER(OP_TXPARAM, txparam)               \
-    ON_OPCODE_UNDEFINED(0xb1)                               \
-    ON_OPCODE_UNDEFINED(0xb2)                               \
-    ON_OPCODE_UNDEFINED(0xb3)                               \
+    ON_OPCODE_IDENTIFIER(OP_FRAMEDATALOAD, framedataload)   \
+    ON_OPCODE_IDENTIFIER(OP_FRAMEDATACOPY, framedatacopy)   \
+    ON_OPCODE_IDENTIFIER(OP_FRAMEPARAM, frameparam)         \
     ON_OPCODE_IDENTIFIER(OP_HASCLAIM, hasclaim)             \
     ON_OPCODE_UNDEFINED(0xb5)                               \
     ON_OPCODE_UNDEFINED(0xb6)                               \

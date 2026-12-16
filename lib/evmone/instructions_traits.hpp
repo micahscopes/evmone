@@ -255,7 +255,7 @@ struct Traits
 /// not available in the first revision (e.g. SHL).
 consteval bool has_const_gas_cost(Opcode op) noexcept
 {
-    if (op == OP_TXPARAM || op == OP_HASCLAIM)
+    if (op >= OP_TXPARAM && op <= OP_HASCLAIM)
         return false;
     const auto g = gas_costs[Revision::FRONTIER][op];
     return std::ranges::all_of(gas_costs, [op, g](const auto& table) { return table[op] == g; });
@@ -426,6 +426,9 @@ constexpr inline std::array<Traits, 256> traits = [] noexcept {
     table[OP_MCOPY] = {"MCOPY", 0, false, 3, -3, Revision::CANCUN};
 
     table[OP_TXPARAM] = {"TXPARAM", 0, false, 1, 0, std::nullopt};
+    table[OP_FRAMEDATALOAD] = {"FRAMEDATALOAD", 0, false, 2, -1, std::nullopt};
+    table[OP_FRAMEDATACOPY] = {"FRAMEDATACOPY", 0, false, 4, -4, std::nullopt};
+    table[OP_FRAMEPARAM] = {"FRAMEPARAM", 0, false, 2, -1, std::nullopt};
     table[OP_HASCLAIM] = {"HASCLAIM", 0, false, 3, -2, std::nullopt};
 
     table[OP_CREATE] = {"CREATE", 0, false, 3, -2, Revision::FRONTIER};

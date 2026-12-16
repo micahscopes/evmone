@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 
 namespace evmone
 {
@@ -57,6 +58,36 @@ public:
     }
 };
 
+enum class FrameMode : uint8_t
+{
+    default_call = 0,
+    verify = 1,
+    sender = 2,
+    proof = 3,
+};
+
+struct FrameReceipt
+{
+    uint8_t status;
+    uint64_t execution_gas_used;
+    uint64_t state_gas_used;
+};
+
+struct FrameInfo
+{
+    evmc::address target{};
+    uint64_t execution_gas_limit = 0;
+    uint64_t state_gas_limit = 0;
+    FrameMode mode = FrameMode::default_call;
+    uint8_t flags = 0;
+    evmc::bytes32 value{};
+    evmc::bytes_view data;
+
+    /// Only the length of proof data is visible to frame bytecode.
+    uint64_t proof_data_size = 0;
+    std::optional<FrameReceipt> receipt;
+};
+
 /// Transaction data supplied by the host for one frame and visible to its nested calls.
 struct FrameContext
 {
@@ -67,7 +98,7 @@ struct FrameContext
     evmc::bytes32 max_fee{};
     uint64_t blob_count = 0;
     evmc::bytes32 signing_hash{};
-    uint64_t frame_count = 0;
+    std::span<const FrameInfo> frames;
     uint64_t frame_index = 0;
 
     /// The final eight bytes of the 40-byte signing hash (#12931 and #12932).
@@ -75,7 +106,7 @@ struct FrameContext
     std::optional<uint64_t> signing_hash_extension;
 };
 
-/// Executes bytecode with frame instructions enabled for the duration of this call.
+/// Executes a non-proof frame with frame instructions enabled for this call.
 /// Nested calls using vm_ctx inherit frame. The caller retains ownership of frame and its claims.
 EVMONE_EXPORT evmc::Result execute_frame(VM& vm, VMContext& vm_ctx, evmc::Host& host, Revision rev,
     const evmc_message& msg, evmc::bytes_view code, const FrameContext& frame) noexcept;

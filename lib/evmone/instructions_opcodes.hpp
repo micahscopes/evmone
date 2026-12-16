@@ -166,6 +166,9 @@ enum Opcode : uint8_t  // NOLINT(*-use-enum-class)
     OP_EXCHANGE = 0xe8,
 
     OP_TXPARAM = 0xb0,
+    OP_FRAMEDATALOAD = 0xb1,
+    OP_FRAMEDATACOPY = 0xb2,
+    OP_FRAMEPARAM = 0xb3,
     OP_HASCLAIM = 0xb4,
     OP_CREATE = 0xf0,
     OP_CALL = 0xf1,

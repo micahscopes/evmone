@@ -11,6 +11,7 @@ using namespace evmone::test;
 TEST_P(evm, frame_claim_encodings)
 {
     rev = Revision::AMSTERDAM;
+    const std::array frames{FrameInfo{}};
     const auto verifier = 0x81a1_address;
     const auto signing_hash = 0x5a_bytes32;
     VerifiedClaims fixed{ClaimEncoding::fixed};
@@ -25,7 +26,7 @@ TEST_P(evm, frame_claim_encodings)
     EXPECT_STATUS(EVMC_UNDEFINED_INSTRUCTION);
 
     msg.gas = 1000;
-    const FrameContext fixed_frame{.claims = fixed, .signing_hash = signing_hash};
+    const FrameContext fixed_frame{.claims = fixed, .signing_hash = signing_hash, .frames = frames};
     result = execute_frame(vm, *vm_ctx, host, rev, msg, legacy, fixed_frame);
     EXPECT_STATUS(EVMC_SUCCESS);
     EXPECT_OUTPUT_INT(1);
@@ -34,7 +35,8 @@ TEST_P(evm, frame_claim_encodings)
     EXPECT_FALSE(variable.insert(verifier, claim));
     claim.insert(0, {32, 32});
     ASSERT_TRUE(variable.insert(verifier, claim));
-    const FrameContext variable_frame{.claims = variable, .signing_hash = signing_hash};
+    const FrameContext variable_frame{
+        .claims = variable, .signing_hash = signing_hash, .frames = frames};
     msg.input_data = claim.data();
     msg.input_size = claim.size();
 
@@ -67,6 +69,7 @@ TEST_P(evm, frame_claim_encodings)
 TEST_P(evm, frame_wide_signing_hash)
 {
     rev = Revision::AMSTERDAM;
+    const std::array frames{FrameInfo{}};
     msg.gas = 1000;
     const auto hash = 0x3cde9d5eea3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fd_bytes32;
     constexpr auto extension = uint64_t{0xfcc48bb28249abbe};
@@ -85,7 +88,7 @@ TEST_P(evm, frame_wide_signing_hash)
     const auto code = bytecode{"602a5f80376008b0602a526010b060325260525f6181a3b45f5260205ff3"};
     msg.input_data = claim.data();
     msg.input_size = 42;
-    FrameContext frame{.claims = variable, .signing_hash = hash};
+    FrameContext frame{.claims = variable, .signing_hash = hash, .frames = frames};
     result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
     EXPECT_STATUS(EVMC_FAILURE);
 
@@ -100,7 +103,48 @@ TEST_P(evm, frame_wide_signing_hash)
     EXPECT_OUTPUT_INT(0);
 
     const VerifiedClaims fixed{ClaimEncoding::fixed};
-    const FrameContext invalid{.claims = fixed, .signing_hash_extension = extension};
+    const FrameContext invalid{
+        .claims = fixed, .frames = frames, .signing_hash_extension = extension};
     result = execute_frame(vm, *vm_ctx, host, rev, msg, {}, invalid);
     EXPECT_STATUS(EVMC_ARGUMENT_OUT_OF_RANGE);
+}
+
+TEST_P(evm, frame_data_and_receipts)
+{
+    rev = Revision::AMSTERDAM;
+    msg.gas = 1000;
+    const VerifiedClaims claims{ClaimEncoding::fixed};
+    const auto input = evmc::from_hex("010203").value();
+    const std::array frames{
+        FrameInfo{
+            .mode = FrameMode::proof, .proof_data_size = 130, .receipt = FrameReceipt{1, 42, 0}},
+        FrameInfo{.mode = FrameMode::verify, .data = input},
+    };
+    const FrameContext frame{.claims = claims, .frames = frames, .frame_index = 1};
+    const auto run = [&](const bytecode& code) {
+        result = execute_frame(vm, *vm_ctx, host, rev, msg, code, frame);
+    };
+
+    run(bytecode{4} + bytecode{0} + OP_FRAMEPARAM + ret_top());
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(130);
+    run(bytecode{0x0a} + bytecode{0} + OP_FRAMEPARAM + ret_top());
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(42);
+    run(bytecode{0x0a} + bytecode{1} + OP_FRAMEPARAM);
+    EXPECT_STATUS(EVMC_FAILURE);
+
+    run(bytecode{1} + bytecode{1} + OP_FRAMEDATALOAD + ret_top());
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(intx::uint256{0x0203} << 240);
+    run(bytecode{1} + bytecode{32} + bytecode{1} + bytecode{0} + OP_FRAMEDATACOPY + ret(0, 32));
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(intx::uint256{0x0203} << 240);
+
+    run(bytecode{0} + bytecode{0} + OP_FRAMEDATALOAD);
+    EXPECT_STATUS(EVMC_FAILURE);
+    run(bytecode{0} + bytecode{0} + bytecode{0} + bytecode{0} + OP_FRAMEDATACOPY);
+    EXPECT_STATUS(EVMC_FAILURE);
+    run(push(intx::uint256{1} << 64) + bytecode{0} + OP_FRAMEDATALOAD);
+    EXPECT_STATUS(EVMC_FAILURE);
 }
