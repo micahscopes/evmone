@@ -209,4 +209,22 @@ TEST_P(evm, frame_sonatina_claim_query)
     };
     check(0xa1, first);
     check(0xa3, second);
+
+    // Fe MixedClaim.run() reconstructs the first claim using TXPARAM(8).
+    const auto account = bytecode{
+        "6060604052600436106025575f3560e01c63c04062268114601e576025565b5034156029575b5f5f"
+        "fd5b60206060536020606153737e5f4552091a69125d5dfcb7b8c2659029395bdf6062526008b060"
+        "8252604260606181a1b41560635760016065565b5f5b5f5260205ff3"};
+    const auto selector = evmc::from_hex("c0406226").value();
+    msg.input_data = selector.data();
+    msg.input_size = selector.size();
+    auto context = frame;
+    context.signing_hash = 0x3cde9d5eea3a052b4ad849a32c94c9f169778df2d0a101e232716b49d662d2fd_bytes32;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, account, context);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(1);
+    context.signing_hash.bytes[31] ^= 1;
+    result = execute_frame(vm, *vm_ctx, host, rev, msg, account, context);
+    EXPECT_STATUS(EVMC_SUCCESS);
+    EXPECT_OUTPUT_INT(0);
 }
