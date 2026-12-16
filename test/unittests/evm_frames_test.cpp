@@ -445,9 +445,9 @@ TEST(frame_budget, tip_products)
     if (path == nullptr)
         GTEST_SKIP() << "Set EVMONE_FEE_VECTORS to the hevm frame-fee-vectors output";
     std::ifstream fixtures{path};
-    std::string raw, base, cost, price;
+    std::string raw, base, cost, price, used, reward, before, after;
     size_t count = 0;
-    while (fixtures >> raw >> base >> cost >> price)
+    while (fixtures >> raw >> base >> cost >> price >> used >> reward >> before >> after)
     {
         const auto tx = evmc::from_hex(raw).value();
         const auto budget = state::frame_budget(tx, ClaimEncoding::fixed);
@@ -459,9 +459,44 @@ TEST(frame_budget, tip_products)
         ASSERT_TRUE(fees);
         EXPECT_EQ(fees->escrow, intx::from_string<intx::uint256>("0x" + cost));
         EXPECT_EQ(fees->gas_price, intx::from_string<intx::uint256>("0x" + price));
+        const auto value = [](const std::string& s) {
+            return intx::from_string<intx::uint256>("0x" + s);
+        };
+        intx::uint256 execution = 0;
+        intx::uint256 state = 0;
+        for (int i = 0; i < 3; ++i)
+        {
+            std::string e, s;
+            ASSERT_TRUE(fixtures >> e >> s);
+            execution += value(e);
+            state += value(s);
+        }
+        const auto settlement = budget->settle(block, execution, state, 0);
+        ASSERT_TRUE(settlement);
+        EXPECT_EQ(settlement->gas_used, value(used));
+        EXPECT_EQ(settlement->priority_fee, value(reward));
+        EXPECT_EQ(value(before) - fees->escrow + settlement->payer_refund, value(after));
+        EXPECT_EQ(
+            settlement->burned + settlement->priority_fee + settlement->payer_refund, fees->escrow);
         ++count;
     }
     EXPECT_EQ(count, 3u);
+}
+
+TEST(frame_budget, settlement)
+{
+    using intx::uint256;
+    state::BlockInfo block{};
+    block.base_fee = 2;
+    state::FrameBudget budget{100, 10, 100, 1000, 3, 0, 5};
+    const auto result = budget.settle(block, 75, 20, 90).value();
+    EXPECT_EQ(result.gas_used, uint256{80});
+    EXPECT_EQ(result.block_execution_gas, uint256{80});
+    EXPECT_EQ(result.priority_fee, uint256{240});
+    EXPECT_EQ(result.payer_refund, uint256{600});
+    EXPECT_EQ(budget.settle(block, 0, 100, 99).value().gas_used, uint256{110});
+    EXPECT_FALSE(budget.settle(block, 96, 0, 0));
+    EXPECT_FALSE(budget.settle(block, 0, 101, 0));
 }
 
 TEST(frame_budget, escrow)

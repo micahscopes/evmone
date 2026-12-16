@@ -33,6 +33,28 @@ std::optional<FrameFees> FrameBudget::fees(const BlockInfo& block) const
     return FrameFees{static_cast<uint256>(required) + tip, block.base_fee + tip / gas};
 }
 
+std::optional<FrameSettlement> FrameBudget::settle(const BlockInfo& block,
+    intx::uint256 execution_used, intx::uint256 state_used, intx::uint256 refund_counter) const
+{
+    using intx::uint256;
+    const auto payment = fees(block);
+    if (!payment || intrinsic > execution_limit || execution_used > execution_limit - intrinsic ||
+        state_used > state_limit)
+        return {};
+    const auto execution = intrinsic + execution_used;
+    const auto refund = std::min(refund_counter, (execution + state_used) / 5);
+    // Storage refunds reduce the payer's bill only. The floor never discounts state gas.
+    const auto net = execution > refund ? execution - refund : uint256{0};
+    const auto gas = std::max(net, calldata_floor) + state_used;
+    const auto burned =
+        gas * block.base_fee + uint256{blob_count} * GAS_PER_BLOB * block.blob_base_fee.value_or(0);
+    const auto remaining = payment->escrow - burned;
+    const auto tip =
+        intx::umul(gas, priority_fee_per_gas) >= remaining ? remaining : gas * priority_fee_per_gas;
+    return FrameSettlement{
+        gas, std::max(execution, calldata_floor), state_used, burned, tip, remaining - tip};
+}
+
 static std::optional<WideProofs> prepare(
     bytes_view transaction, bool allow_keys, ClaimEncoding encoding)
 {
@@ -56,7 +78,7 @@ static std::optional<WideProofs> prepare(
         return {};
 
     auto& budget = result.budget;
-    budget.execution_limit = 12000;
+    budget.intrinsic = 12000;
     budget.calldata_floor = 12000 + intx::uint256{frames.size()} * 64;
     budget.max_fee = fees.first;
     budget.priority_fee_per_gas = fees.second;
@@ -113,14 +135,15 @@ static std::optional<WideProofs> prepare(
         }
         // Witness bytes always cost four tokens, including zero bytes.
         const auto zeros = std::ranges::count(bytes_view{data}.substr(0, ordinary), uint8_t{0});
-        budget.execution_limit +=
-            intx::uint256{475} + limits.first +
-            (intx::uint256{data.size()} * 16 - static_cast<size_t>(zeros) * 12);
+        budget.execution_limit += limits.first;
+        budget.intrinsic += intx::uint256{475} +
+                            (intx::uint256{data.size()} * 16 - static_cast<size_t>(zeros) * 12);
         if (value != 0 && info.target != result.sender)
-            budget.execution_limit += 6000;
+            budget.intrinsic += 6000;
         budget.state_limit += limits.second;
         committed += rlp::internal::wrap_list(content);
     }
+    budget.execution_limit += budget.intrinsic;
     if (proof_count == result.frames.size())
         return {};
     if (encoding == ClaimEncoding::fixed)

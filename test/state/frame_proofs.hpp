@@ -17,6 +17,16 @@ struct FrameFees
     intx::uint256 gas_price;
 };
 
+struct FrameSettlement
+{
+    intx::uint256 gas_used;
+    intx::uint256 block_execution_gas;
+    intx::uint256 state_gas;
+    intx::uint256 burned;
+    intx::uint256 priority_fee;
+    intx::uint256 payer_refund;
+};
+
 struct FrameBudget
 {
     intx::uint256 execution_limit;
@@ -25,6 +35,11 @@ struct FrameBudget
     intx::uint256 max_fee;
     intx::uint256 priority_fee_per_gas;
     size_t blob_count = 0;
+    intx::uint256 intrinsic = 0;
+
+    /// Usage is summed over final frame receipts, excluding the intrinsic charge.
+    [[nodiscard]] std::optional<FrameSettlement> settle(const BlockInfo& block,
+        intx::uint256 execution_used, intx::uint256 state_used, intx::uint256 refund_counter) const;
 
     /// Return the maximum payment for the block or no value if the cap is insufficient.
     [[nodiscard]] std::optional<FrameFees> fees(const BlockInfo& block) const;
