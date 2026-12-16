@@ -258,3 +258,26 @@ TEST_P(evm, frame_state_budget)
     EXPECT_EQ(result.state_gas.left, 0);
     EXPECT_EQ(result.state_gas.spilled, 0);
 }
+
+TEST_P(evm, frame_approval_scope)
+{
+    const VerifiedClaims claims{ClaimEncoding::variable};
+    std::array frames{FrameInfo{.mode = FrameMode::verify, .flags = 3},
+        FrameInfo{.mode = FrameMode::sender, .flags = 1}};
+    FrameContext frame{.claims = claims, .frames = frames, .signing_hash_extension = 1};
+    msg.gas = 1000;
+    const auto run = [&](Revision revision) {
+        return execute_frame(vm, *vm_ctx, host, revision, msg, {}, frame).status_code;
+    };
+    EXPECT_EQ(run(Revision::OSAKA), EVMC_ARGUMENT_OUT_OF_RANGE);
+    EXPECT_EQ(run(Revision::AMSTERDAM), EVMC_SUCCESS);
+    frame.verify_only_approval = true;
+    // Even an invalid later frame prevents execution of the first.
+    EXPECT_EQ(run(Revision::AMSTERDAM), EVMC_ARGUMENT_OUT_OF_RANGE);
+    frames[1].flags = 0;
+    EXPECT_EQ(run(Revision::AMSTERDAM), EVMC_SUCCESS);
+    frames[1].flags = 4;
+    EXPECT_EQ(run(Revision::AMSTERDAM), EVMC_ARGUMENT_OUT_OF_RANGE);
+    frames[1] = FrameInfo{.mode = FrameMode::proof};
+    EXPECT_EQ(run(Revision::AMSTERDAM), EVMC_ARGUMENT_OUT_OF_RANGE);
+}

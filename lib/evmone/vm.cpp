@@ -80,12 +80,43 @@ VM::VM() noexcept
     }
 {}
 
+// Validate the whole frame list before any frame can observe its metadata.
+// Signatures, proof admission and transaction fees remain host responsibilities.
+static bool valid_frame_context(const FrameContext& context) noexcept
+{
+    const auto frames = context.frames;
+    if (frames.size() > 64 || context.frame_index >= frames.size() ||
+        frames[context.frame_index].mode == FrameMode::proof ||
+        (context.signing_hash_extension && context.claims.encoding() != ClaimEncoding::variable))
+        return false;
+
+    bool in_batch = false;
+    bool proof_prefix = true;
+    for (const auto& frame : frames)
+    {
+        const auto approval = (frame.flags & 3) != 0;
+        const auto batch_next = (frame.flags & 4) != 0;
+        if (frame.mode > FrameMode::proof || frame.flags >= 8 ||
+            (frame.mode != FrameMode::sender && frame.value != evmc::bytes32{}) ||
+            (context.verify_only_approval && approval && frame.mode != FrameMode::verify) ||
+            ((in_batch || batch_next) && (approval || frame.mode == FrameMode::verify)))
+            return false;
+        if (frame.mode == FrameMode::proof)
+        {
+            if (!proof_prefix || frame.flags != 0 || frame.state_gas_limit != 0)
+                return false;
+        }
+        else
+            proof_prefix = false;
+        in_batch = batch_next;
+    }
+    return !in_batch;
+}
+
 evmc::Result execute_frame(VM& vm, VMContext& vm_ctx, evmc::Host& host, Revision rev,
     const evmc_message& msg, evmc::bytes_view code, const FrameContext& frame) noexcept
 {
-    if (frame.frame_index >= frame.frames.size() ||
-        frame.frames[frame.frame_index].mode == FrameMode::proof ||
-        (frame.signing_hash_extension && frame.claims.encoding() != ClaimEncoding::variable))
+    if (rev < Revision::AMSTERDAM || !valid_frame_context(frame))
         return evmc::Result{EVMC_ARGUMENT_OUT_OF_RANGE};
 
     const auto previous = std::exchange(vm_ctx.frame, &frame);

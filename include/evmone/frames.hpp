@@ -108,6 +108,9 @@ struct FrameContext
     /// The final eight bytes of the 40-byte signing hash (#12931 and #12932).
     /// Requires variable claims. The first 32 bytes are signing_hash.
     std::optional<uint64_t> signing_hash_extension;
+
+    /// EIPs #12907 restricts approval flags to VERIFY frames.
+    bool verify_only_approval = false;
 };
 
 /// Executes a non-proof frame with frame instructions enabled for this call.
